@@ -72,9 +72,14 @@ def people(con, rows, href):
 
 # ---- customers ----
 
+def order_tabs(at):
+    return '<div class="seg" role="navigation" aria-label="Orders and customers">' + "".join(
+        f'<a href="{href}"{" aria-current=page" if href == at else ""}>{label}</a>' for label, href in (ORDERS, CUSTOMERS)) + "</div>"
+
+
 def customers_page(app, con, args, form, err):
-    return page("Customers", f"""<h1>Customers</h1>
-<p><a class="button" href="/customers/new">Add customer</a></p>{people(con, O.customers(con), lambda c: f"/customers/{c['id']}")}""")
+    return page("Customers", f"""{order_tabs("/customers")}<h1>Customers</h1>
+<p><a class="button" href="/customers/new">Add customer</a></p>{people(con, O.customers(con), lambda c: f"/customers/{c['id']}")}""", at="/customers")
 
 
 def new_customer_page(app, con, args, form, err):
@@ -322,7 +327,7 @@ def orders_page(app, con, args, form, err):
         n, wait = (sum(r["status"] == s for r in rows) for s in ("confirmed", "waiting"))
         out += (f'<div class="row"><a href="/cycle/{c["id"]}/orders">{e(dates(c))}</a><span class="dim">{n} {"order" if n == 1 else "orders"}, '
                 f'{sum(O.ordered(con, c["id"]).values())} loaves</span>{f"<span class=tag>{wait} waiting</span>" if wait else ""}{stage_tag(con, c)}</div>')
-    return page("Orders", f'<h1>Orders</h1><p><a class="button" href="/orders/new">Add order</a> <a class="button quiet" href="/prices">Prices and fees</a> <a class="button quiet" href="/shop">Shop address</a></p>{out or "<p>No orders yet.</p>"}')
+    return page("Orders", f'{order_tabs("/orders")}<h1>Orders</h1><p><a class="button" href="/orders/new">Add order</a> <a class="button quiet" href="/prices">Prices and fees</a> <a class="button quiet" href="/shop">Shop address</a></p>{out or "<p>No orders yet.</p>"}', at="/orders")
 
 
 def fee_text(r):
@@ -338,7 +343,7 @@ def prices_page(app, con, args, form, err):
 <form method="post" data-log><h2>One loaf</h2>{"".join(box(f"p_{s}", n, price[s]) for s, n in STYLE_NAME.items())}
 <h2>Delivery fee</h2><p class="dim">Used for delivery at location, Flash, J&amp;T and other carriers. Pick up at home is free. Bike delivery stays pending until you enter the fee on the order. Now: {e(fee_text(rule))}.</p>
 {"".join(box(k, n, rule[k]) for k, (n, _) in O.FEE_BOXES.items())}
-<p class="save"><button>Save prices and fees</button></p></form>""", [ORDERS, ("Prices and fees", None)])
+<p class="save"><button>Save prices and fees</button></p></form>""", [("More", "/more"), ("Prices and fees", None)], at="/prices")
 
 
 def prices_post(app, con, args, form):

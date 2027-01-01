@@ -57,7 +57,7 @@ def job_card(x, steps_in, now, day):
         by = f'Starts at <strong>{x["mark"]}{start}</strong>, in {mins(wait)}'
     else:
         by = f'Finish by <strong>{x["mark"]}{end}</strong>'
-    return (f'<section class="hero" id="job" aria-label="Do now" data-key="{x["key"]}" data-name="{e(x["text"])}" '
+    return (f'<section class="hero" id="job" aria-label="Do now" data-key="{x["key"]}" data-name="{e(x["text"])}" data-short="Container {x["batch"]}: {e(x["action"])}" '
             f'data-start="{x["start"]}" data-end="{x["end"]}" data-mark="{x["mark"]}">'
             f'<div class="top">{badge(x["batch"])}<span>Container {x["batch"]}, {e(STYLE_NAME[x["style"]])}</span>'
             f'<span class="of">Step {x["step"]} of {steps_in}</span></div>'
@@ -68,7 +68,7 @@ def job_card(x, steps_in, now, day):
             '<button type="button" class="alt" data-finish="other">Finished at another time</button></section>')
 
 
-def night(rows, s, now):
+def night(rows, now):
     """Every container's steps on one line each. Filled = finished."""
     bars = []
     for x in rows:
@@ -89,7 +89,7 @@ def night(rows, s, now):
     line = f"{pos(now)}%" if lo <= now <= hi else "-99px"
     done = sum(x["done"] for x in rows)
     return (f'<div id="night"><h3>The whole night</h3><div class="lanes" role="img" data-lo="{lo}" data-hi="{hi}" style="--now:{line}" '
-            f'aria-label="Timeline: {done} of {len(rows)} steps finished. Last dough in the fridge at {S.clock(s["finish"])}.">'
+            f'aria-label="Timeline: {done} of {len(rows)} steps finished.">'
             f'{lanes}<div class="hours">{hours}</div></div></div>')
 
 
@@ -105,13 +105,19 @@ def now_view(con, c, t):
                 f'<p class="by">Last one at <strong>{S.clock(s["finish"])}</strong></p></section>')
     off = s["finish"] - s["planned"]
     off = f'{mins(abs(off))} {"behind" if off > 0 else "ahead of"} plan' if off else "On plan"
-    behind = bool(todo) and now > todo[0]["end"]
-    off = (f'<small id="off"{" hidden" if behind else ""}>{off}</small>'
-           f'<small id="offlate"{"" if behind else " hidden"}>This step\'s delay is added when you press Done</small>')
-    body = (f'{card}<p class="finish"><span>Last dough in the fridge{off}</span>'
-            f'<strong>{S.clock(s["finish"])}</strong></p>')
-    if s["finish"] > S.LATEST:
-        body += '<p class="flag">This finishes after 02:30.</p>'
+    # While the job is late, show the night as if it finished now. Nothing is saved. app.js reads one
+    # entry for each late minute (from data-from), so the time stays right while the page stays open.
+    ifnow, end, late = [], s["finish"], False
+    if todo:
+        first, late = todo[0]["end"], now > todo[0]["end"]
+        ifnow = P.finish_if_done(con, c, todo[0], range(max(first, now), max(first, now) + 241))
+        end = ifnow[0] if late else end
+    off = (f'<small id="off"{" hidden" if late else ""}>{off}</small>'
+           f'<small id="ifnow"{"" if late else " hidden"}>If you finish this step now</small>')
+    data = f' data-from="{max(first, now)}" data-plan="{s["finish"]}" data-ifnow="{" ".join(map(str, ifnow))}"' if todo else ""
+    body = (f'{card}<div id="below"><p class="finish"{data}><span>Last dough in the fridge{off}</span>'
+            f'<strong>{S.clock(end)}</strong></p></div>'
+            f'<p class="flag" id="too-late"{"" if end > S.LATEST else " hidden"}>This finishes after 02:30.</p>')
     skipped = sum(not r["done"] and r["start"] is None for r in rows)
     if skipped:
         body += (f'<p class="dim">{skipped} earlier {"step was" if skipped == 1 else "steps were"} not recorded. '
@@ -121,11 +127,11 @@ def now_view(con, c, t):
             f'<li><span class="t">{x["due"]}</span>{badge(x["batch"])}<span class="g">{e(x["action"])}'
             f'<small>Container {x["batch"]}, {e(STYLE_NAME[x["style"]])}</small></span></li>' for x in todo[1:4]) + "</ul>"
     if any(x["mark"] for x in todo[:4]):
-        body += '<p class="dim">~ uses a placeholder duration. <a href="/durations">Change durations</a></p>'
+        body += '<p class="dim">~ uses a placeholder time. <a href="/durations">Change step times</a></p>'
     base = int(P._midnight(c).timestamp() * 1000)
     side = '<table class="side"><tbody>' + "".join(task_row(x, False) for x in t["before"]) + "</tbody></table>"
     return (f'<div class="cols" data-base="{base}"><div id="now">{body}</div>'
-            f'<div>{night(rows, s, now)}<h3>Alongside</h3>{side}</div></div>')
+            f'<div>{night(rows, now)}<h3>Alongside</h3>{side}</div></div>')
 
 
 def dough_tabs(cid, view, w):
@@ -173,7 +179,7 @@ def day_tabs(con, c, day):
         when = P.day_date(c, d)
         count = f"{done}/{total} done" if total else "No record"
         tabs += (f'<a href="/cycle/{c["id"]}/prep/{d}"{" aria-current=page" if d == day else ""}>'
-                 f'<strong>{P.DAYS[d][0]}</strong><br>{when:%a} {when.day} {when:%b}<br><small>{count}</small></a>')
+                 f'<strong>{P.DAYS[d][0]}</strong><span class="when"><br>{when:%a} {when.day} {when:%b}</span><br><small>{count}</small></a>')
     return f'<div class="tabs days" id="days">{tabs}</div>'
 
 
@@ -189,7 +195,7 @@ def step_tables(con, c, rows, past):
                          "".join(step_row(x, past) for x in mine), " steps")
                  + measures(con, c, f"b{no}", ("dough_temp_c", "room_temp_c", "issues"), past) + "</section>")
     if not past and any(x["due"].startswith("~") for x in rows):
-        body += '<p class="dim">~ uses a placeholder duration. <a class="noprint" href="/durations">Change durations</a></p>'
+        body += '<p class="dim">~ uses a placeholder time. <a class="noprint" href="/durations">Change step times</a></p>'
     return body
 
 
@@ -278,10 +284,15 @@ def prep_page(app, con, args, form, err):
         tools = f"<details><summary>Print, copy or change the plan</summary>{tools}</details>"
     tabs = Q.sub_tabs(con, cid, "bake") if day == "bake" else dough_tabs(cid, view, w[day]) if day == "dough" and not past else ""
     url = here + (f"/{view}" if view in ("weigh", "steps", "print") and not past else "")
-    return page("Preparation sheet", f"""<h1>Preparation for {e(dates(c).split(" to ")[1])}</h1>{flag(err)}
+    sat = P.day_date(c, "bake")
+    title, crumbs = f'<h1>Preparation for {e(dates(c).split(" to ")[1])}</h1>', crumbs_for(c, "Preparation sheet")
+    if view == "now":  # a short header, so that Done is on the first screen of a small phone
+        title = f'<div class="brief"><h1>{sat:%a} {sat.day} {sat:%b}</h1><a class="button quiet" href="/cycle/{cid}">Open bake</a></div>'
+        crumbs = ()
+    return page("Preparation sheet", f"""{title}{flag(err)}
 {day_tabs(con, c, day)}{tabs}{help_}{warn}
 <div id="sheet" data-url="{url}">{body or "<p>Nothing was recorded for this day.</p>"}</div>
-<div class="noprint">{tools}</div>""", crumbs_for(c, "Preparation sheet"))
+<div class="noprint">{tools}</div>""", crumbs)
 
 
 def prep_post(app, con, args, form):
@@ -343,7 +354,7 @@ def starter_page(app, con, args, form, err):
         for p in parts)
     grams = P.starter_split(500, parts, extra)
     example = ", ".join(f'{P.show(grams[p["id"]])} g {e(p["ingredient"].lower())}' for p in parts)
-    return page("Recipes", f"""<h1>Recipes: stiff starter</h1>{recipe_tabs("starter")}{flag(err)}
+    return page("Recipes", at="/recipes/country", body=f"""<h1>Recipes: stiff starter</h1>{recipe_tabs("starter")}{flag(err)}
 <p>The Dough day adds up the stiff starter for all containers, adds the buffer, and splits it by these parts.</p>
 <form method="post" data-log="1">{rows}
 <div class="row"><label for="extra">Buffer: extra to make</label><span><input type="text" inputmode="decimal" id="extra" name="extra" value="{e(form.get("extra", P.show(extra) or "0"))}"> %</span></div>
@@ -381,9 +392,9 @@ def recipe_page(app, con, args, form, err):
     total = sum(i["grams_per_loaf"] or 0 for i in items)
     unset = sum(i["grams_per_loaf"] is None for i in items)
     missing = f", not counting {unset} without a weight" if unset else ""
-    return page("Recipes", f"""<h1>Recipes: guide weight for one loaf</h1>{recipe_tabs(style)}{flag(err)}
+    return page("Recipes", at="/recipes/country", body=f"""<h1>Recipes: guide weight for one loaf</h1>{recipe_tabs(style)}{flag(err)}
 <p>The preparation sheet multiplies these by the loaves in each container. One {e(STYLE_NAME[style])} adds up to <strong>{P.show(round(total, 1))} g</strong>{missing}.</p>
-<p class="dim">Changes apply to every cycle that is not past. Anything already weighed is kept and marked for you to check.</p>
+<p class="dim">Changes apply to every bake that is not past. Anything already weighed is kept and marked for you to check.</p>
 <form method="post" data-log="1">{rows}<div class="save"><button>Save recipe</button></div></form>""")
 
 

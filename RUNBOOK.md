@@ -27,11 +27,11 @@ If a page has typed text, it shows a Refresh button instead of reloading. Change
 
 ## Preparation sheet
 
-1. Add a cycle, enter the style and loaves for each container, **Save and show preparation**.
+1. Add a bake, enter the style and loaves for each container, **Save and show preparation**.
 2. The sheet has three days: Preparation (Thursday), Dough (Friday), Bake (Saturday). It opens on the current one;
    a new day starts at 06:00, because Friday's session runs past midnight.
 3. Tick a row if you used the guide weight, or type the weight you used. Each change saves by itself.
-4. Guide weight = grams per loaf on the **Recipes** page x loaves in that container. From 100 g it is rounded to 1 g,
+4. Guide weight = grams per loaf on **More > Recipes** x loaves in that container. From 100 g it is rounded to 1 g,
    below that to 0.1 g.
 5. If the plan or recipe changes after you weighed something, the row keeps your weight and asks for a new check.
 6. After the Sunday following the bake, the sheet is read-only.
@@ -43,12 +43,12 @@ If a page has typed text, it shows a Refresh button instead of reloading. Change
 2. Press **Done** when the job is finished. The time is recorded, and the container's next steps move: next start = real
    finish + the planned wait. **Undo** shows for 8 seconds and puts back exactly what was there.
 3. Finished earlier? Use **Finished at another time** on Now, or type the time under **Finished** in All steps, such as 1905.
-   Clear it there to undo an older step. If two containers fall due together, the one due first goes first.
+   Clear it there to undo an older step. While a job is late, the finish time is shown as if you finished it now. If two containers fall due together, the one due first goes first.
 4. "Not saved" keeps the job on screen and shows when you pressed Done. If another phone already finished the step, the first
    time is kept. A warning appears if the last dough passes 02:30.
 5. Walnut, pecan and sesame for multi-grain are weighed and baked on the Dough day. Each multi-grain container has its
    own baking task, due before its Inclusions step. That time moves with the steps.
-6. Waits and working times come from the **Durations** page. The original Friday plan stays as it was.
+6. Waits and working times come from **More > Step times**. The original Friday plan stays as it was.
 
 7. Dough °C, room °C and problems or notes are typed under each container's steps. There is no separate bake log.
 
@@ -56,28 +56,28 @@ If a page has typed text, it shows a Refresh button instead of reloading. Change
 
 1. **Baking** tab: tick the preheat when the oven goes on; the first load is due when the preheat ends. Each load is taken out
    of the fridge, then baked. Later times follow from the real ones. Loads are filled in container order.
-2. Temperature, preheat time, loaves per load and minutes per load are on **Durations > Bake day**.
+2. Temperature, preheat time, loaves per load and minutes per load are on **Step times > Bake day**.
 3. **Quality check** tab: one entry per loaf, with its container, scores, weight, notes and up to 10 photos. The loaf count (good,
    reject, sold, kept) is below it. **History** shows photos, notes and figures of the last three bakes side by side.
 4. Photos are shrunk to 2000 px and saved in `data/photos/`. **They are not inside the daily copies: copy that folder too.** A
    removed photo leaves the screen, but its file stays so that an older copy of the book still works.
 5. After the Sunday following the bake, entries stay as they are; notes and photos can still be added. Other recorded values
-   can be corrected with a note from the cycle page.
-6. An earlier bake can be entered afterwards: add its cycle, enter the plan once, then open each container.
+   can be corrected with a note from the bake page.
+6. An earlier bake can be entered afterwards: add the bake, enter the plan once, then open each container.
 
-## Status of a bake cycle
+## Status of a bake
 
-Shown on **Cycles**, **Orders** and the cycle's own page: Not started, Preparation, Dough mixing, Baking, Delivery, Completed.
+Shown on **Bakes**, **Orders** and the bake's own page: Not started, Preparation, Dough mixing, Baking, Delivery, Completed.
 It is the furthest day with something ticked. **Delivery** starts when the last load is ticked out of the oven. **Completed**
 comes by itself once the Sunday after the bake and the last delivery date have passed; the app does not know whether an order
-was really handed over. **Change status** on the cycle page moves it ahead by hand, for example to Completed on the same day.
+was really handed over. **Change status** on the bake's page moves it ahead by hand, for example to Completed on the same day.
 
 ## Orders and customers
 
 1. **Orders > Add order**: pick the customer or add a new one, then enter where the order came from (LINE, FB Messenger, direct),
    delivery date, loaves, and delivery: pick up at home, delivery at location, bike (Lalamove, Grab, LINE MAN), Flash, J&T or another carrier. Orders are typed
    in; the app is not connected to LINE or Facebook.
-2. An order joins the bake on the Saturday on or before its delivery date. That cycle is added if it does not exist.
+2. An order joins the bake on the Saturday on or before its delivery date. That bake is added if it does not exist.
 3. Containers fill by themselves: first one that already holds that loaf, then an empty one. Loaves already in a plan made by hand
    are used first. Cancelling takes out only loaves that orders put in.
 4. Rule: one loaf type per container, up to 8, so 32 at most. An order that does not fit is not saved unless **Save as waiting** is
@@ -87,7 +87,7 @@ was really handed over. **Change status** on the cycle page moves it ahead by ha
    Two records of one person are joined with **Combine with another record** on the customer page.
    Search on **Customers**, **Add order** and **Combine** finds people by name, phone, LINE name or Facebook name.
 7. The bake's **Orders** page lists orders by delivery type and can be printed.
-8. **Orders > Prices and fees** holds the price of one loaf and the delivery fee rule, in whole THB: 1 to 2 loaves 50, each
+8. **More > Prices and fees** holds the price of one loaf and the delivery fee rule, in whole THB: 1 to 2 loaves 50, each
    further loaf +15, counted over all loaf types. Pick up is free. Bike orders show **Fee pending** until the fare
    is entered on the order, and the bake total leaves it out. Every other delivery type uses the rule. A fee can be changed on
    one order. Saved orders keep their prices and fee when the list changes; a loaf type added to an old order later gets the
@@ -115,6 +115,13 @@ Old bake logs, one per style, move to the container that held that style. Ticks 
 Stop the app and start it again. The first start saves `data/backups/before-upgrade-....db`, then adds the recipe and
 preparation tables. Cycles, plans and bake logs are kept. Version 2.0.0-sliceA.1 must not be used on the upgraded book.
 
+## Main menu
+
+Phone: a bar at the bottom with **Bakes**, **Orders** (Customers is a tab inside), **History** and **More** (Recipes, Step times,
+Prices and fees, Backup). From 900 px wide: the same as a list at the left. Old addresses still work. To swap History and Recipes,
+move their lines between `MENU` and `MORE` in `bakery/screens.py`. Layout tests need a browser:
+`uv run --with playwright python3 -m unittest tests.test_layout`; without one they are skipped.
+
 ## Backup
 
 One dated file per day used, in `data/backups/`, written after midnight or when the app stops, whichever comes
@@ -123,7 +130,7 @@ and "before-upgrade" copies are extra and are never deleted automatically.
 
 ## Restore: do this once in the rehearsal
 
-On screen: **Backup → Restore…**, read both columns of counts, tick the box, **Replace book**. The next screen shows
+On screen: **More → Backup → Restore…**, read both columns of counts, tick the box, **Replace book**. The next screen shows
 the counts again; they must equal the "This copy" column.
 
 By hand, if the app will not start:

@@ -19,9 +19,9 @@ def e(v):
 
 
 def crumbs_for(cyc, *rest):
-    """Cycles > this cycle > rest. rest: a label, or a label followed by its address inside the cycle."""
+    """Bakes > this bake > rest. rest: a label, or a label followed by its address inside the bake."""
     here = f"/cycle/{cyc['id']}"
-    out, rest = [("Cycles", "/"), (dates(cyc), here)], list(rest)
+    out, rest = [("Bakes", "/"), (dates(cyc), here)], list(rest)
     while len(rest) > 1:
         out.append((rest.pop(0), f"{here}/{rest.pop(0)}"))
     return out + [(x, None) for x in rest]
@@ -34,11 +34,46 @@ def trail(crumbs):
     return f'<div class="noprint" role="navigation" aria-label="Breadcrumb"><ol class="crumbs">{items}</ol></div>'
 
 
-def page(title, body, crumbs=()):
+# The main menu. To swap History and Recipes, move their lines between the two lists.
+# address, label, what it holds (shown on More), icon
+MENU = [
+    ("/", "Bakes", "Every bake and its plan", '<path d="M4 11a8 6 0 0 1 16 0v7a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M9 9l2 3M13 8l2 3"/>'),
+    ("/orders", "Orders", "Orders and customers", '<path d="M6 8h12l1 12H5z"/><path d="M9 8a3 3 0 0 1 6 0"/>'),
+    ("/history/country", "History", "The last three bakes side by side", '<path d="M5 20V11M12 20V4M19 20v-6"/>'),
+]
+MORE = [
+    ("/recipes/country", "Recipes", "Grams per loaf, and the stiff starter", '<path d="M6 4h12v16H6z"/><path d="M9 9h6M9 13h6"/>'),
+    ("/durations", "Step times", "Minutes per step, oven load and temperature", '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>'),
+    ("/prices", "Prices and fees", "Loaf prices and delivery", '<path d="M4 12V4h8l8 8-8 8z"/><path d="M8 8h.01"/>'),
+    ("/backup", "Backup", "Save or restore the book", '<path d="M12 4v10M8 10l4 4 4-4M5 19h14"/>'),
+]
+
+
+def menu(at):
+    """at: the address of the open section. Phones show MENU and More; wide screens list MORE directly."""
+    at = {"/customers": "/orders"}.get(at, at)
+
+    def item(href, label, icon, here, kind=""):
+        return (f'<a href="{href}"{kind}{" aria-current=page" if here else ""}>'
+                f'<svg viewBox="0 0 24 24" aria-hidden="true">{icon}</svg><span>{label}</span></a>')
+
+    under = at == "/more" or at in [m[0] for m in MORE]
+    return ('<nav class="nav" aria-label="Main">' + "".join(item(h, t, i, h == at) for h, t, _, i in MENU)
+            + item("/more", "More", '<path d="M4 7h16M4 12h16M4 17h16"/>', under, ' class="slim"') + "<hr>"
+            + "".join(item(h, t, i, h == at, ' class="wide"') for h, t, _, i in MORE) + "</nav>")
+
+
+def more_page(app, con, args, form, err):
+    rows = "".join(f'<li><a href="{h}"><span class="g">{t}<small>{what}</small></span><span aria-hidden="true">›</span></a></li>' for h, t, what, _ in MORE)
+    return page("More", f'<h1>More</h1><ul class="list links">{rows}</ul>', at="/more")
+
+
+def page(title, body, crumbs=(), at=None):
+    """at: the menu section. A page with a trail belongs to the section its trail starts with."""
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>{e(title)}</title>
 <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
-<nav><a href="/">Cycles</a><a href="/orders">Orders</a><a href="/customers">Customers</a><a href="/history/country">History</a><a href="/recipes/country">Recipes</a><a href="/durations">Durations</a><a href="/backup">Backup</a></nav>
+{menu(at or (crumbs[0][1] if crumbs else "/"))}
 <main>{trail(crumbs)}{body}</main></html>"""
 
 
@@ -105,9 +140,9 @@ def home(app, con, args, form, err):
         checked = con.execute("SELECT COUNT(*) FROM quality_check WHERE bake_cycle_id=?", (c["id"],)).fetchone()[0]
         rows += (f'<div class="row"><a href="/cycle/{c["id"]}">{e(dates(c))}</a>'
                  f'<span class="dim">{f"{loaves} loaves" if loaves else "No plan yet"}{f", {checked} checked" if checked else ""}</span>{status_tag(con, c)}</div>')
-    return page("Cycles", f"""<h1>Bake cycles</h1>{flag(err)}{rows or '<p>No cycles yet. Add the Saturday you bake.</p>'}
-<h2>Add a cycle</h2><form method="post"><div class="row"><label for="d">Bake Saturday</label>
-<input id="d" type="date" name="bake_date" required value="{e(form.get('bake_date', R.suggest_date()))}"><button>Add cycle</button></div></form>
+    return page("Bakes", f"""<h1>Bakes</h1>{flag(err)}{rows or '<p>No bakes yet. Add the Saturday you bake.</p>'}
+<h2>Add a bake</h2><form method="post"><div class="row"><label for="d">Bake Saturday</label>
+<input id="d" type="date" name="bake_date" required value="{e(form.get('bake_date', R.suggest_date()))}"><button>Add bake</button></div></form>
 <p class="dim">Version {e(__version__)}</p>""")
 
 
@@ -156,7 +191,7 @@ def cycle_page(app, con, args, form, err):
     plan_part = (f'<h2>Plan: {total} loaves</h2><p class="dim">Enter the style and loaves for each container, in mixing order. '
                  f"One style per container, up to 8 loaves. Orders add their loaves here by themselves until Thursday 18:00.</p>{over}{planner}")
     return page(dates(c), f"""<h1>{e(dates(c))}</h1>{flag(err)}
-{status_bar(con, c)}{links}{log_part + plan_part if plan else plan_part + log_part}""", [("Cycles", "/"), (dates(c), None)])
+{status_bar(con, c)}{links}{log_part + plan_part if plan else plan_part + log_part}""", [("Bakes", "/"), (dates(c), None)])
 
 
 def cycle_post(app, con, args, form):
@@ -182,13 +217,13 @@ def schedule_page(app, con, args, form, err):
     end = S.finish(rows)
     body = "".join(f'<tr><td>{"" if r["known"] else "~"}{S.clock(r["start"])}–{S.clock(r["end"])}<td>B{r["batch"]}'
                    f'<td>{e(STYLE_NAME[r["style"]])}<td>{r["step"]}. {e(r["action"])}</tr>' for r in rows)
-    guess = "" if all(r["known"] for r in rows) else '<p class="dim">~ uses a placeholder duration. Check it against your process.</p>'
+    guess = "" if all(r["known"] for r in rows) else '<p class="dim">~ uses a placeholder time. Check it against your process.</p>'
     return page("Friday schedule", f"""<h1>Friday schedule, {e(dates(c))}</h1>
 <p>Last dough in the fridge at <strong>{S.clock(end)}</strong>.</p>{flag("This finishes after 02:30.") if end > S.LATEST else ""}
 <table class="times"><thead><tr><th>Time<th>Batch<th>Style<th>Step</thead><tbody>{body}</tbody></table>{guess}
 <div class="noprint"><p><button data-print="1">Print</button> <button class="quiet" data-copy="txt">Copy as text</button></p>
 <textarea id="txt" readonly rows="6" aria-label="Schedule as plain text">{e(S.plain_text(rows, c["bake_date"], STYLE_NAME))}</textarea>
-<p><a href="/durations">Change durations</a> or <a href="/cycle/{c['id']}">change the plan</a></p></div>""", crumbs_for(c, "Friday schedule"))
+<p><a href="/durations">Change step times</a> or <a href="/cycle/{c['id']}">change the plan</a></p></div>""", crumbs_for(c, "Friday schedule"))
 
 
 BAKE_DAY = {"preheat_minutes": ("Preheat, minutes", 0, 600), "top_c": ("Preheat top deck, °C", 0, 400),
@@ -207,7 +242,7 @@ def durations_page(app, con, args, form, err):
     oven = "".join(f'<div class="row"><label for="{k}">{e(label)}</label><input id="{k}" type="number" min="{lo}" max="{hi}" name="{k}" '
                    f'required value="{e(form.get(k, s[k]))}"></div>' for k, (label, lo, hi) in BAKE_DAY.items())
     end = S.finish(S.build(dict(enumerate(STYLE_NAME, 1)), {k: r["minutes"] for k, r in saved.items()}))
-    return page("Durations", f"""<h1>Durations in minutes</h1>{flag(err)}
+    return page("Step times", at="/durations", body=f"""<h1>Step times in minutes</h1>{flag(err)}
 <p>With four batches from 18:00, the last dough is in the fridge at <strong>{S.clock(end)}</strong>.</p>
 {flag("This finishes after 02:30.") if end > S.LATEST else ""}
 <p class="dim">Clear Estimate once you have timed a step. Placeholders were not in the requirements.</p>
@@ -355,7 +390,7 @@ def history_page(app, con, args, form, err):
     need_style(style)
     bakes, tabs = R.history(con, style), style_tabs("/history", style)
     if not bakes:
-        return page("History", f"<h1>History</h1>{tabs}<p>No {e(STYLE_NAME[style])} bake has been logged yet.</p>")
+        return page("History", at="/history/country", body=f"<h1>History</h1>{tabs}<p>No {e(STYLE_NAME[style])} bake has been logged yet.</p>")
     head = "".join(f'<th><a href="/cycle/{b["cycle"]["id"]}/record/{b["key"]}">{e(b["cycle"]["bake_date"])}</a>{"<br>Container %d" % b["batch"] if b["batch"] else ""}'
                    f'{"<br><span class=tag>Partial</span>" if b["status"] == "partial" else ""}' for b in bakes)
     lost = "".join("<td>–" if b["unaccounted"] is None else
@@ -375,7 +410,7 @@ def history_page(app, con, args, form, err):
                 rows += f'<small>{e(b["delta"][f])}</small>'
             if b["current"][f] != b["original"][f]:
                 rows += f'<small>was {e(R.show(f, b["original"][f]))}</small>'
-    return page("History", f"""<h1>History</h1>{tabs}<p class="dim">Newest first. The smaller figure is the change from the column to its right.</p>
+    return page("History", at="/history/country", body=f"""<h1>History</h1>{tabs}<p class="dim">Newest first. The smaller figure is the change from the column to its right.</p>
 <div class="scroll"><table><thead><tr><th>{head}</thead><tbody><tr><th scope=row>Unaccounted{lost}{rows}</tbody></table></div>""")
 
 
@@ -392,7 +427,7 @@ def count_table(columns):
 def backup_page(app, con, args, form, err):
     files = app.backups.daily() + sorted(app.backups.dir.glob("before-*.db"), reverse=True)
     rows = "".join(f'<div class="row"><span>{e(p.name)}</span><a href="/backup/restore/{quote(p.name)}">Restore…</a></div>' for p in files)
-    return page("Backup", f"""<h1>Backup</h1>{flag(err)}
+    return page("Backup", at="/backup", body=f"""<h1>Backup</h1>{flag(err)}
 <p>A copy is written after midnight for each day you use the app, and when you stop it. The last {KEEP} days are kept.</p>
 <form method="post"><button>Back up now</button></form><h2>Copies</h2>{rows or '<p>No copies yet.</p>'}
 <p class="dim text">Stored in {e(app.backups.dir)}. They are on the same disk as the book, so copy the folder elsewhere from time to time.</p>
@@ -425,4 +460,4 @@ def restore_post(app, con, args, form):
 
 def restored_page(app, con, args, form, err):
     return page("Book replaced", "<h1>Book replaced</h1><p>These are the counts in the book now.</p>"
-                + count_table([("Current book", db.counts(app.book))]) + '<p><a class="button" href="/">Open the cycles</a></p>', [("Backup", "/backup"), ("Book replaced", None)])
+                + count_table([("Current book", db.counts(app.book))]) + '<p><a class="button" href="/">Open the bakes</a></p>', [("Backup", "/backup"), ("Book replaced", None)])

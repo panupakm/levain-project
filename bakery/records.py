@@ -68,7 +68,7 @@ def add_cycle(con, text):
     if d.weekday() != 5:
         raise BookError(f"{d} is a {d:%A}. Enter the Saturday of the bake.")
     if con.execute("SELECT 1 FROM bake_cycle WHERE bake_date=?", (str(d),)).fetchone():
-        raise BookError(f"There is already a cycle for {d}.")
+        raise BookError(f"There is already a bake for {d}.")
     return con.execute("INSERT INTO bake_cycle (bake_date, created_at) VALUES (?,?)",
                        (str(d), db.now().isoformat())).lastrowid
 
@@ -99,7 +99,7 @@ def keys(con, cid):
 def save_plan(con, cyc, mix_start, slots, by_orders=False):
     """slots: {batch_no: (style, loaves_text)}; style '' = container not used."""
     if is_past(cyc) and batches(con, cyc["id"]):  # a past bake can still be entered once
-        raise BookError("This cycle is past, so its plan can no longer change.")
+        raise BookError("This bake is past, so its plan can no longer change.")
     try:
         mix_start = datetime.strptime(mix_start, "%H:%M").strftime("%H:%M")
     except ValueError:
@@ -254,7 +254,7 @@ def save(con, cyc, key, form):
 def set_one(con, cyc, key, field, text):
     """One value typed on a sheet, which saves by itself; empty clears it."""
     if is_past(cyc):
-        raise BookError("This cycle is past, so its sheet can no longer change.")
+        raise BookError("This bake is past, so its sheet can no longer change.")
     state = load(con, cyc, key)
     if not state or field not in fields_for(state["style"]):
         raise BookError("The plan changed. Reload the page.")

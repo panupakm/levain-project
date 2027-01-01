@@ -26,6 +26,7 @@ ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (CYCLE + r"/addresses(?:/(\d{1,9}))?(/plain)?", K.addresses_page, None),
     (r"(?:/cycle/(\d{1,9}))?/shop", K.shop_page, K.shop_post),
     (r"/orders", Z.orders_page, None),
+    (r"/more", V.more_page, None),
     (r"/prices", Z.prices_page, Z.prices_post),
     (r"/(orders)/new", Z.new_customer_page, Z.new_customer_post),
     (r"/(customers)/new", Z.new_customer_page, Z.new_customer_post),
@@ -80,7 +81,7 @@ def read_form(body, ctype):
 
 
 def problem(title, text):
-    return V.page(title, f"<h1>{title}</h1>{V.flag(text)}<p><a href='/'>Back to cycles</a></p>")
+    return V.page(title, f"<h1>{title}</h1>{V.flag(text)}<p><a href='/'>Back to bakes</a></p>")
 
 
 class App:

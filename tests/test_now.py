@@ -133,6 +133,23 @@ class Now(WebBase):
         self.assertIn("18:20", html)
         self.assertEqual(self.press("b2-step1")[0], 400)
 
+    def test_late_job_shows_the_finish_as_if_done_now(self):
+        self.clock("2027-01-15T19:55:00")
+        before = self.tasks()
+        html = self.req(URL)[1]
+        shown = re.search(r'class="finish".*?<strong>([^<]+)</strong>', html, re.S)[1]
+        self.assertIn('<small id="ifnow">If you finish this step now</small>', html)
+        self.assertEqual(self.tasks(), before)  # display only
+        self.press("b1-step1")
+        after = re.search(r'data-plan="(\d+)"', self.req(URL)[1])[1]
+        self.assertEqual(shown, f"{int(after) // 60 % 24:02}:{int(after) % 60:02}")
+
+    def test_on_time_job_shows_the_plan(self):
+        self.clock("2027-01-15T18:05:00")
+        html = self.req(URL)[1]
+        self.assertIn('<small id="ifnow" hidden>', html)
+        self.assertIn('<small id="off">On plan</small>', html)
+
     def test_fonts_are_served_by_the_app(self):
         import urllib.request
         with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.server_port}/fonts/b700.woff2") as f:

@@ -8,10 +8,7 @@
 --hero:#1a4637;--herodim:#b5d3c6;--herobtn:#d3f1e4;--herobtnink:#0f2a20;--c0:#a6b3ad;--c1:#d0a264;--c2:#ec8aa0;--c3:#8ab9e4;--c4:#dcb848;--onc:#14110a}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:500 17px/1.45 Barlow,system-ui,"Noto Sans Thai",sans-serif;font-feature-settings:"tnum"}
-main,nav{max-width:760px;margin:auto;padding:0 16px}
-nav{display:flex;flex-wrap:wrap;gap:0 16px;border-bottom:1px solid var(--line)}
-nav a{padding:12px 0;min-height:48px}
-main{padding-bottom:48px}
+main{max-width:760px;margin:auto;padding:0 max(16px,env(safe-area-inset-right)) calc(48px + var(--nav)) max(16px,env(safe-area-inset-left))}
 a{color:var(--go)}
 h1{font-size:1.5rem;line-height:1.25;margin:24px 0 8px}h2{font-size:1.1rem;margin:28px 0 8px}
 p{margin:8px 0}.dim{color:var(--dim)}
@@ -35,7 +32,7 @@ button.quiet,.button.quiet{background:none;color:var(--go);border:1px solid var(
 .scores span{display:grid;place-items:center;width:48px;height:48px;border:1px solid var(--line);border-radius:6px;background:var(--card)}
 .scores input:checked+span{background:var(--go);color:var(--bg);font-weight:700}
 .scores input:focus-visible+span{outline:3px solid var(--go);outline-offset:2px}
-.save{position:sticky;bottom:0;background:var(--bg);padding:12px 0;border-top:1px solid var(--line)}
+.save{position:sticky;bottom:var(--nav);background:var(--bg);padding:12px 0;border-top:1px solid var(--line)}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}
 th,td{text-align:left;padding:7px 8px 7px 0;border-bottom:1px solid var(--line);vertical-align:top}
 td{font-variant-numeric:tabular-nums}td small{display:block;color:var(--dim)}
@@ -67,7 +64,7 @@ td{font-variant-numeric:tabular-nums}td small{display:block;color:var(--dim)}
 h3{font-size:1rem;margin:20px 0 4px}
 .button+.button{margin-top:8px}
 .links a{margin-right:16px;display:inline-block;padding:10px 0}
-@media screen and (max-width:480px){nav{font-size:15px;gap:0 9px}.sheet{font-size:16px}.times{font-size:14px}.plan>:first-child{flex-basis:100%}}
+@media screen and (max-width:480px){.sheet{font-size:16px}.times{font-size:14px}.plan>:first-child{flex-basis:100%}}
 @media print{#steps{break-before:page}#sheet section{break-inside:avoid}.steps td small{display:inline;margin-left:4px;font-size:10px}.sheet.steps th:nth-child(2){width:48px}.sheet.steps th:nth-child(3){width:64px}.sheet.steps th.tick{width:36px}.steps input[type=text]{width:56px}.measure textarea{min-height:0;padding:1px 4px}.sheet td{height:auto}.sheet td,.sheet th{padding:2px 6px 2px 0}.sheet .tick label{min-height:0}.sheet input[type=text]{min-height:0;padding:1px 4px}.sheet input[type=checkbox]{width:15px;height:15px;min-height:0}#sheet section{display:inline-block;width:48%;margin-right:1.9%;vertical-align:top}.sheet a{color:inherit;text-decoration:none}.days a:not([aria-current]){display:none}.days a{background:none!important;color:#000!important;text-align:left}h2,h3{font-size:13px;margin:10px 0 2px}@page{size:A4;margin:12mm}:root{--ink:#000;--bg:#fff;--card:#fff;--line:#999;--dim:#333;--warn:#000;--warnbg:#fff}
 nav,.noprint{display:none!important}body{font-size:12px}main{padding:0;max-width:none}h1{font-size:16px;margin:0}th,td{padding:3px 8px 3px 0}}
 
@@ -118,11 +115,31 @@ h2>.badge,h3>.badge{width:28px;height:28px;font-size:17px;border-radius:7px;marg
 .bar{position:absolute;top:7px;height:22px;border-radius:4px;background:var(--card);border:2px solid var(--c)}.bar.d{background:var(--c)}
 .nowline{position:absolute;top:0;bottom:0;left:var(--now);width:3px;margin-left:-1px;background:var(--ink)}
 .hours{margin-left:36px;position:relative;height:24px;font-size:15px;color:var(--dim)}.hours span{position:absolute;transform:translateX(-50%)}.hours span:first-child{transform:none}
-#toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:480px;margin:auto;background:var(--ink);color:var(--bg);border-radius:12px;padding:6px 6px 6px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:60px;z-index:3;line-height:1.3}
+#below{position:relative;min-height:72px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
+#toast{position:absolute;inset:6px 0 0;background:var(--ink);color:var(--bg);border-radius:12px;padding:6px 6px 6px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:60px;z-index:1;line-height:1.3}
 #toast button{background:none;color:inherit;font-weight:700;text-decoration:underline;text-underline-offset:4px;padding:0 14px;flex:none}#toast :focus-visible{outline-color:currentColor}
 dialog{border:0;border-radius:18px;background:var(--card);color:var(--ink);padding:20px;width:min(420px,calc(100vw - 24px))}dialog::backdrop{background:#0009}
 dialog h2{font-size:22px;margin:0 0 4px}dialog #dv{width:100%;font-size:34px;font-weight:700;text-align:center;min-height:72px}
 dialog .quick{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0}dialog .quick button{padding:0;white-space:nowrap}dialog .err{color:var(--warn);font-weight:600;min-height:25px}
 dialog .main,dialog .main+button{width:100%;margin-top:8px}dialog .main{min-height:60px;font-size:20px}
-@media screen and (min-width:900px){.cols{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}#night h3{margin-top:0}.seg{max-width:506px}main:has(.cols),nav:has(~main .cols){max-width:1040px}}
+@media screen and (min-width:900px){.cols{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}#night h3{margin-top:0}.seg{max-width:506px}main:has(.cols){max-width:1040px}}
 @media print{.badge{border:1px solid;color:inherit;background:none}.hero{background:none;color:inherit;border:1px solid;padding:8px}.hero button,#toast{display:none}.hero .by,.hero .by strong{color:inherit}}
+
+/* Main menu: a bar at the bottom of a phone, a list at the left from 900 px. --nav is the height it covers. */
+:root{--nav:calc(64px + env(safe-area-inset-bottom))}
+html{scroll-padding-bottom:calc(var(--nav) + 16px)}
+.nav{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom);z-index:2}
+.nav a{flex:1;max-width:180px;min-height:63px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:0 2px 4px;border-top:4px solid transparent;font-size:15px;line-height:1.3;font-weight:600;color:var(--dim);text-decoration:none}
+.nav a[aria-current]{color:var(--go);border-color:var(--go)}.nav a:focus-visible{outline-offset:-3px}
+.nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.nav .wide,.nav hr{display:none}
+.links.list li{padding:0}.links.list a{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:8px 14px;color:inherit;text-decoration:none;font-weight:600}.links.list small{font-weight:500}
+.brief{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0}.brief h1{margin:0}
+@media screen and (min-width:900px){:root{--nav:0px}body{padding-left:208px}
+.nav{inset:0 auto 0 0;width:208px;flex-direction:column;justify-content:flex-start;gap:4px;padding:24px 12px 16px;border:0;border-right:1px solid var(--line);overflow-y:auto}
+.nav a{flex:none;max-width:none;min-height:48px;flex-direction:row;justify-content:flex-start;gap:12px;padding:0 12px;border:0;border-left:4px solid transparent;border-radius:10px;font-size:17px}.nav a[aria-current]{background:var(--tint)}
+.nav .wide{display:flex}.nav hr{display:block;width:100%;border:0;border-top:1px solid var(--line);margin:8px 0}.nav .slim{display:none}}
+@media print{.nav{display:none}:root{--nav:0px}}
+/* Now tab on a short phone screen: Done, then Undo below the card, must both fit above the menu. */
+@media screen and (max-width:899px) and (max-height:760px){.brief{margin:4px 0}.brief~.days{margin:4px 0}.brief~.days a{padding:5px 4px;line-height:1.25}.brief~.days .when{display:none}.brief~.seg{margin:8px 0}
+.hero{padding:12px 16px}.hero h2{font-size:30px;margin:8px 0 2px}.hero .late{margin-top:4px}.hero .go{margin-top:10px}.hero .alt{margin:0 0 -8px}}

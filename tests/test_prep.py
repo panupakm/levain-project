@@ -504,9 +504,9 @@ class Screens(WebBase):
         name = "Fri 2 Jan to Sat 3 Jan 2099"
         for path, last in (("prep", "Preparation sheet"), ("prep/bake", "Preparation sheet"), ("quality", "Preparation sheet"),
                            ("schedule", "Friday schedule"), ("record/b1", "Country loaf, container 1")):
-            self.assertIn(f'<li><a href="/">Cycles</a><li><a href="/cycle/1">{name}</a><li aria-current="page">{last}',
+            self.assertIn(f'<li><a href="/">Bakes</a><li><a href="/cycle/1">{name}</a><li aria-current="page">{last}',
                           self.req(f"/cycle/1/{path}")[1])
-        self.assertIn(f'<li><a href="/">Cycles</a><li aria-current="page">{name}', self.req("/cycle/1")[1])
+        self.assertIn(f'<li><a href="/">Bakes</a><li aria-current="page">{name}', self.req("/cycle/1")[1])
         self.assertNotIn("Bake log", self.req("/cycle/1")[1])
 
     def test_bake_screen(self):

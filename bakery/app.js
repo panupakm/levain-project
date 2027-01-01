@@ -101,9 +101,14 @@ function clockTick() {  // times on the card and the "now" line, while the page 
     strong.textContent = job.dataset.mark + hhmm(wait > 0 ? job.dataset.start : job.dataset.end);
     job.querySelector(".by").replaceChildren(wait > 0 ? "Starts at " : "Finish by ", strong, wait > 0 ? `, in ${mins(wait)}` : "");
   }
-  const p = job.querySelector(".late");
-  p.hidden = document.getElementById("offlate").hidden = late <= 0;
+  const p = job.querySelector(".late"), fin = document.querySelector(".finish"), list = fin.dataset.ifnow.split(" ");
+  p.hidden = document.getElementById("ifnow").hidden = late <= 0;
   document.getElementById("off").hidden = late > 0;
+  // While the job is late: the night as if it finished now. Past the list, each minute adds a minute.
+  const i = Math.max(0, now - fin.dataset.from), j = Math.min(i, list.length - 1);
+  const end = late > 0 ? Number(list[j]) + i - j : Number(fin.dataset.plan);
+  fin.querySelector("strong").textContent = hhmm(end);
+  document.getElementById("too-late").hidden = end <= 1590;  // 02:30
   p.textContent = `${mins(Math.max(late, 0))} late`;
 }
 
@@ -140,7 +145,7 @@ function showNow(page) {
 
 async function finish(b) {
   if (busy || Date.now() < calm) return;
-  const job = document.getElementById("job"), {key, name} = job.dataset, oops = job.querySelector(".oops");
+  const job = document.getElementById("job"), {key, short: name} = job.dataset, oops = job.querySelector(".oops");
   busy = dirty = true;
   pressed ??= {key, at: nowMin()};
   b.textContent = "Saving…";
@@ -172,9 +177,17 @@ function toast(text, label, act, stay) {
   let box = document.getElementById("toast");
   if (!box) {
     box = document.createElement("div");
-    box.id = "toast"; box.setAttribute("role", "status");
-    document.body.append(box);
+    box.id = "toast";
+    // Over the finish time, just below the job card: never over Done or the menu, and nothing moves.
+    document.getElementById("below").append(box);
   }
+  let say = document.getElementById("say");  // outside the part that is replaced, so it is read aloud
+  if (!say) {
+    say = document.createElement("p");
+    say.id = "say"; say.className = "sr"; say.setAttribute("role", "status");
+    document.body.append(say);
+  }
+  say.textContent = text;
   const span = document.createElement("span"), b = document.createElement("button");
   span.textContent = text; b.type = "button"; b.textContent = label || "";
   b.onclick = act;
@@ -185,7 +198,7 @@ function toast(text, label, act, stay) {
 
 function askTime() {
   if (busy || Date.now() < calm) return;
-  const {key, name} = document.getElementById("job").dataset, now = nowMin(), dlg = document.createElement("dialog");
+  const {key, name, short} = document.getElementById("job").dataset, now = nowMin(), dlg = document.createElement("dialog");
   dlg.setAttribute("aria-labelledby", "dt");
   dlg.innerHTML = `<form><h2 id="dt">When did it finish?</h2><p class="dim" id="dn"></p>
 <input id="dv" aria-labelledby="dt dn" inputmode="numeric" autocomplete="off"><div class="quick"></div>
@@ -211,7 +224,7 @@ function askTime() {
     busy = save.disabled = false;
     if (problem) { err.textContent = problem; return; }
     dlg.close();
-    saved(key, name, set);
+    saved(key, short, set);
   };
   document.body.append(dlg);
   dlg.showModal();

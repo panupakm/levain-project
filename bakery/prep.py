@@ -240,6 +240,16 @@ def step_summary(con, cyc):
     return {"next": list(nxt.values()), "todo": todo, "finish": max(ends, default=None), "planned": S.finish(rows)}
 
 
+def finish_if_done(con, cyc, job, minutes):
+    """When the last dough would reach the fridge if this job finished at each of these minutes. Saves nothing."""
+    rows, done = _plan_and_done(con, cyc)
+    out = []
+    for m in minutes:
+        then = {**done, (job["batch"], job["step"]): m}
+        out.append(max([end for _, end in S.project(rows, then).values()] + list(then.values())))
+    return out
+
+
 def set_step(con, cyc, key, what, text, tick):
     """Ticking records the time now. Typing a time records that time. Clearing either undoes the step."""
     _open(cyc)
@@ -438,7 +448,7 @@ def progress(w, t):
 
 def _open(cyc):
     if R.is_past(cyc):
-        raise BookError("This cycle is past, so its preparation sheet can no longer change.")
+        raise BookError("This bake is past, so its preparation sheet can no longer change.")
 
 
 def set_task(con, cyc, key, done):

@@ -124,6 +124,28 @@ def summary(q):
     return ", ".join(bits + ([f'{q["weight_g"]} g'] if q["weight_g"] else [])) or "No scores"
 
 
+def check_table(rows, cid, past):
+    """One row per checked loaf. On a phone the notes and photos go under the numbers."""
+    out = ""
+    for q in rows:
+        name, url = f'{q["batch_no"]}: {STYLE_NAME[q["style"]]}', f'/cycle/{cid}/quality/{q["id"]}'
+        cells = "".join(f'<td class="num">{q[k] or "–"}</td>' for k in SCORES)
+        weight = f'{q["weight_g"]} g' if q["weight_g"] else "–"
+        pics = "".join(f'<a href="/photo/{e(p["name"])}"><img src="/photo/{e(p["name"])}" alt="Container {e(name)}, photo {i}" loading="lazy"></a>'
+                       for i, p in enumerate(q["photos"][:2], 1))
+        more = len(q["photos"]) - 2
+        if more > 0:
+            pics += f'<a class="more" href="{url}" aria-label="See all {len(q["photos"])} photos">+{more}</a>'
+        out += (f'<tr><th scope="row">{e(name)}<br><a href="{url}" aria-label="{"Add to" if past else "Change"} this entry, container {e(name)}">'
+                f'{"Add note or photo" if past else "Change"}</a></th>{cells}<td class="num">{weight}</td>'
+                f'<td class="note text">{e(q["notes"] or "")}</td><td class="pics">{pics}</td></tr>')
+    if not out:
+        return ""
+    head = "".join(f'<th class="num">{n}</th>' for n, _ in SCORES.values())
+    return (f'<h2>Checked loaves</h2><table class="checks"><thead><tr><th>Container</th>{head}<th class="num">Weight</th>'
+            f'<th class="note">Notes</th><th class="pics">Photos</th></tr></thead><tbody>{out}</tbody></table>')
+
+
 def count_form(con, c, form):
     past, rows, editable = R.is_past(c), "", False
     for key in R.keys(con, c["id"]):
@@ -157,16 +179,11 @@ def quality_page(app, con, args, form, err):
         return page("Quality check", f'<h1>Quality check</h1><p>Nothing is planned yet. <a href="/cycle/{cid}">Enter the loaves for each container</a> first.</p>',
                     crumbs_for(c, "Quality check"))
     counting = form.get("form") == "counts"
-    done = ""
-    for q in checks(con, cid):
-        name = f'Container {q["batch_no"]}, {STYLE_NAME[q["style"]]}'
-        done += (f'<section class="check"><h3>{e(name)}</h3><p>{e(summary(q))}</p>'
-                 + (f'<p class="text">{e(q["notes"])}</p>' if q["notes"] else "") + gallery(q["photos"], name)
-                 + f'<p><a href="/cycle/{cid}/quality/{q["id"]}">{"Add a note or photos" if past else "Change or add photos"}</a></p></section>')
+    done = check_table(checks(con, cid), cid, past)
     return page("Quality check", f"""<h1>Preparation for {e(dates(c).split(" to ")[1])}</h1>{day_tabs(con, c, "bake")}{sub_tabs(con, cid, "quality")}{flag(err)}
 <h2>Check a loaf</h2><p class="dim">Add one entry for each loaf you look at. Scores go from 1 (poor) to 5 (best).</p>
 <form method="post" enctype="multipart/form-data" data-log="1">{check_fields(con, cid, {} if counting else form)}{PHOTO_PICKER}<p><button>Save this loaf</button></p></form>
-{"<h2>Checked loaves</h2>" + done if done else ""}{count_form(con, c, form if counting else {})}
+{done}{count_form(con, c, form if counting else {})}
 <p class="links"><a href="/history/{R.batches(con, cid)[0]["style"]}">Compare with earlier bakes</a></p>""", crumbs_for(c, "Preparation sheet"))
 
 

@@ -530,7 +530,7 @@ class Screens(WebBase):
         url, jpg = "/cycle/1/quality", b"\xff\xd8\xff\r\n--x\r\n\r\n\x00\xff\r\n"
         code, html = self.upload(url, {"container": "1", "crust": "4", "crumb": "2", "overall": "", "weight": "690", "notes": "โพรงใหญ่ <b>"}, [jpg, b"\x89PNG\r\n\x1a\n1"])
         self.assertEqual(code, 200)
-        self.assertIn("Crust 4/5, Crumb 2/5, 690 g", html)
+        self.assertIn('</th><td class="num">4</td>', html)
         self.assertIn("โพรงใหญ่ &lt;b&gt;", html)
         names = re.findall(r'src="/photo/([^"]+)"', html)
         with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.server_port}/photo/{names[0]}") as f:
@@ -549,15 +549,18 @@ class Screens(WebBase):
         _, html = self.upload("/cycle/1/quality/1", {"container": "2", "crust": "3", "x_1": "on"}, [jpg])
         self.assertNotIn(names[0], html)
         self.assertIn(names[1], html)
-        self.assertIn("Container 2, Mixed cheese", html)
+        self.assertIn("this entry, container 2: Mixed cheese", html)
         _, html = self.upload("/cycle/1/quality/1", {"delete": "yes"})
-        self.assertNotIn("Container 2, Mixed cheese", html)
+        self.assertNotIn("this entry, container 2: Mixed cheese", html)
 
     def test_past_quality_check_only_grows(self):
         self.start("2026-12-12")
-        self.upload("/cycle/1/quality", {"container": "1", "crust": "4", "notes": "first"})
+        _, html = self.upload("/cycle/1/quality", {"container": "1", "crust": "4", "notes": "first"})
+        row = html.split('<table class="checks">')[1].split("<tbody>")[1].split("</tr>")[0]
+        self.assertIn('<td class="num">4</td><td class="num">–</td><td class="num">–</td><td class="num">–</td>', row)
+        self.assertIn('<td class="note text">first</td><td class="pics"></td>', row)
         _, html = self.upload("/cycle/1/quality/1", {"container": "1", "crust": "1", "delete": "yes", "more": "bake longer"})
-        self.assertIn("Crust 4/5", html)
+        self.assertIn('</th><td class="num">4</td>', html)
         self.assertIn("first", html)
         self.assertIn("bake longer", html)
 

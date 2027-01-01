@@ -54,7 +54,9 @@ td{font-variant-numeric:tabular-nums}td small{display:block;color:var(--dim)}
 .picker input[type=file]{position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0}.picker label:focus-within{outline:3px solid var(--go);outline-offset:2px}
 .photos{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}.photos figure{margin:0;width:104px;font-size:15px}.photos img{width:104px;height:104px;object-fit:cover;border-radius:6px;display:block}
 .photos button{width:100%;padding:8px 4px;margin-top:4px}.photos figure label{display:block;padding:8px 0}
-.check{border-bottom:1px solid var(--line);padding-bottom:4px}
+.checks thead th{font-size:14px}.checks th.num,.checks td.num{text-align:right;white-space:nowrap}.checks .note{padding-left:8px;overflow-wrap:anywhere}.checks .pics{width:162px;padding-right:0}
+.checks th a{display:inline-block;padding:6px 0;font-weight:400}.checks img,.checks .more{width:48px;height:48px;border-radius:6px;object-fit:cover}.checks .pics a{display:inline-block;margin:0 4px 4px 0;vertical-align:top}.checks .pics .more{display:inline-grid;place-items:center;border:1px solid var(--line)}
+@media screen and (max-width:600px){.checks tr{display:grid;grid-template-columns:1fr 46px 54px 60px 62px;border-bottom:1px solid var(--line)}.checks th,.checks td{border:0}.checks thead th{font-size:13px}.checks .num:nth-child(5){padding-right:0}.checks tbody .note,.checks tbody .pics{grid-column:1/-1;width:auto;padding:0 0 8px}.checks thead .note,.checks thead .pics,.checks td:empty{display:none}}
 .counts{table-layout:fixed}.counts th:first-child{width:34%}.counts td,.counts th{padding:6px 6px 6px 0;vertical-align:middle;overflow-wrap:anywhere}.counts thead th{font-size:14px;overflow-wrap:normal}.counts input{width:100%;padding:8px 4px;text-align:center}
 h3{font-size:1rem;margin:20px 0 4px}
 .button+.button{margin-top:8px}

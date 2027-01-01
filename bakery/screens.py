@@ -87,8 +87,8 @@ def status_bar(con, c):
         f'<option value="{k}"{" selected" if k == stage else ""}>{T.NAMES[k]}</option>' for k in ahead)
     move = (f'<details class="noprint"{" open" if stage != auto else ""}><summary>{"Set by hand" if stage != auto else "Change status"}</summary>'
             f'<form method="post" action="/cycle/{c["id"]}/status"><div class="row"><label for="stage">Status</label><select id="stage" name="stage">{opts}</select>'
-            '<button>Save status</button></div><p class="dim">The status follows what you tick on the preparation sheet. '
-            'Choose a later one here if you did not tick everything.</p></form></details>') if ahead else ""
+            '<button>Save status</button></div><p class="dim">The status follows what you tick on the preparation sheet '
+            'and the packing and delivery sheet. Choose a later one here if you did not tick everything.</p></form></details>') if ahead else ""
     return f'<ol class="stages" aria-label="Status">{steps}</ol>{move}'
 
 
@@ -147,6 +147,8 @@ def cycle_page(app, con, args, form, err):
     over = "".join(flag(w) for w in O.warnings(con, c)) if not past else ""
     sale = sum(O.ordered(con, cid).values())
     order_link = f'<a class="button quiet" href="/cycle/{cid}/orders">Orders ({sale} loaves)</a> '
+    if sale:
+        order_link += f'<a class="button quiet" href="/cycle/{cid}/delivery">Packing and delivery</a> '
     links = (f'<p><a class="button" href="/cycle/{cid}/prep">Preparation sheet</a> {order_link}'
              f'<a class="button quiet" href="/cycle/{cid}/quality">Quality check</a> '
              f'<a class="button quiet" href="/cycle/{cid}/schedule">Friday schedule</a></p>') if plan else f"<p>{order_link}</p>"

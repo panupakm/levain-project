@@ -41,10 +41,13 @@ let queue = Promise.resolve();
 function saveRow(tr, what) {
   const box = tr.querySelector("[data-save=done]"), weight = tr.querySelector("[data-save=actual]");
   const form = new URLSearchParams({what, done: !box || box.checked ? "1" : "0"});
-  if (tr.dataset.field) { form.set("field", tr.dataset.field); form.set("key", tr.dataset.key); }
+  if (tr.dataset.order) {
+    const el = tr.querySelector(`[data-save=${what}]`);
+    form.set("order", tr.dataset.order); form.set("value", el.type === "checkbox" ? (el.checked ? "1" : "0") : el.value);
+  } else if (tr.dataset.field) { form.set("field", tr.dataset.field); form.set("key", tr.dataset.key); }
   else if (tr.dataset.task) form.set("task", tr.dataset.task);
   else { form.set("batch", tr.dataset.batch); form.set("item", tr.dataset.item); }
-  if (weight) form.set("actual", weight.value);
+  if (weight && !tr.dataset.order) form.set("actual", weight.value);
   const sent = weight && weight.value;
   dirty = true;
   queue = queue.then(async () => {

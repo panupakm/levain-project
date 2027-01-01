@@ -317,7 +317,20 @@ INSERT INTO order_new SELECT * FROM "order";
 DROP TABLE "order";
 ALTER TABLE order_new RENAME TO "order";
 """
-VERSION = 10  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
+# Version 11: packing and handing over each order, and the shop address for labels (owner, 2027-01-01).
+SCHEMA_11 = """
+CREATE TABLE packing (
+  order_id INTEGER PRIMARY KEY REFERENCES "order"(id),
+  packed_at TEXT, sent_at TEXT,
+  recheck INTEGER NOT NULL DEFAULT 0 CHECK (recheck IN (0,1)),  -- the order changed after it was packed
+  CHECK (sent_at IS NULL OR packed_at IS NOT NULL)
+);
+CREATE TABLE shop (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  name TEXT NOT NULL, phone TEXT, address TEXT NOT NULL
+);
+"""
+VERSION = 11  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
 
 # The owner's weights, 2027-01-01. style: (items replaced by these, [(matches, name, grams per loaf)])
 OWNER_WEIGHTS = {
@@ -457,6 +470,10 @@ def migrate(path, keep_copy=True):
                         con.execute(statement)
                 if con.execute("PRAGMA foreign_key_check").fetchone():
                     raise BookError("The upgrade found records that do not match. The book has not been changed.")
+            if had < 11 <= VERSION:
+                for statement in SCHEMA_11.split(";\n"):
+                    if statement.strip():
+                        con.execute(statement)
             con.execute(f"PRAGMA user_version = {VERSION}")
             con.execute("COMMIT")
         except BaseException:
@@ -496,7 +513,7 @@ def counts(path):
         names = [("orders", "order"), ("customers", "customer"), ("cycles", "bake_cycle"),
                  ("bake records", "bake_record"), ("correction notes", "bake_note"),
                  ("ingredient weights", "prep_weight"), ("stiff starter weights", "starter_weight"),
-                 ("quality checks", "quality_check"), ("photos", "quality_photo")]
+                 ("quality checks", "quality_check"), ("photos", "quality_photo"), ("packed orders", "packing")]
         return {label: con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] if t in have else None
                 for label, t in names}
     finally:

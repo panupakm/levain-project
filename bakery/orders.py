@@ -420,6 +420,7 @@ def cycle_for(con, delivery):
 
 def save_order(con, cid, form, oid=None):
     """Returns the order id. When it breaks the batch rule nothing is saved, unless form['wait'] is set."""
+    from . import packing  # it needs this module too
     old = order(con, oid) if oid else None
     token = form.get("token", "")
     if not old and token:
@@ -433,8 +434,11 @@ def save_order(con, cid, form, oid=None):
             raise BookError("This bake is over, so the delivery date and loaves can no longer change.")
         con.execute('UPDATE "order" SET channel=:channel, delivery_type=:delivery_type, address=:address, tracking=:tracking, notes=:notes, '
                     "delivery_fee=:delivery_fee, updated_at=:now WHERE id=:id", {**values, "now": db.now().isoformat(), "id": oid})
+        if any(values[k] != old[k] for k in ("delivery_type", "address")):
+            packing.order_changed(con, oid)
         return oid
     cyc = cycle_for(con, values["delivery_date"])
+    was = lines(con, oid) if old else {}
     befores = {c["id"]: (c, ordered(con, c["id"])) for c in (from_cyc, cyc) if c}
     need = ordered(con, cyc["id"], but=oid or 0)
     for s, n in items.items():
@@ -456,6 +460,8 @@ def save_order(con, cid, form, oid=None):
                           "token, created_at, updated_at) VALUES (:delivery_fee, :customer_id, :bake_cycle_id, :channel, :delivery_date, :delivery_type, "
                           ":address, :tracking, :notes, :status, :token, :now, :now)", row).lastrowid
     con.executemany("INSERT INTO order_line (order_id, style, qty, price) VALUES (?,?,?,?)", [(oid, s, n, price[s]) for s, n in items.items()])
+    if old and (items != was or any(values[k] != old[k] for k in ("delivery_date", "delivery_type", "address"))):
+        packing.order_changed(con, oid)
     for c, before in befores.values():
         sync(con, R.cycle(con, c["id"]), before)
     return oid

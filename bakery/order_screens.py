@@ -309,7 +309,7 @@ def bake_orders_page(app, con, args, form, err):
     lock = O.lock_at(c["bake_date"])
     when = "Orders no longer change the plan: it was locked on" if O.locked(c) else "Orders change the plan until"
     return page("Orders", f"""<h1>Orders for {O.d_text(c["bake_date"])}</h1>{"" if R.is_past(c) else "".join(flag(w) for w in O.warnings(con, c))}
-<p class="noprint"><a class="button" href="/orders/new">Add order</a> <a class="button quiet" href="/cycle/{cid}">See the plan</a>
+<p class="noprint"><a class="button" href="/orders/new">Add order</a> <a class="button quiet" href="/cycle/{cid}/delivery">Packing and delivery</a> <a class="button quiet" href="/cycle/{cid}">See the plan</a>
 <button type="button" class="quiet" data-print="1">Print</button></p>
 {table}<p class="dim">{when} {O.d_text(lock.date())}, {lock:%H:%M}. Ideal: {O.IDEAL_SALE} for sale and {O.IDEAL_SELF} spare for yourself.</p>{cash}{out or "<p>No orders yet.</p>"}""",
                 crumbs_for(c, "Orders"))
@@ -322,7 +322,7 @@ def orders_page(app, con, args, form, err):
         n, wait = (sum(r["status"] == s for r in rows) for s in ("confirmed", "waiting"))
         out += (f'<div class="row"><a href="/cycle/{c["id"]}/orders">{e(dates(c))}</a><span class="dim">{n} {"order" if n == 1 else "orders"}, '
                 f'{sum(O.ordered(con, c["id"]).values())} loaves</span>{f"<span class=tag>{wait} waiting</span>" if wait else ""}{stage_tag(con, c)}</div>')
-    return page("Orders", f'<h1>Orders</h1><p><a class="button" href="/orders/new">Add order</a> <a class="button quiet" href="/prices">Prices and fees</a></p>{out or "<p>No orders yet.</p>"}')
+    return page("Orders", f'<h1>Orders</h1><p><a class="button" href="/orders/new">Add order</a> <a class="button quiet" href="/prices">Prices and fees</a> <a class="button quiet" href="/shop">Shop address</a></p>{out or "<p>No orders yet.</p>"}')
 
 
 def fee_text(r):

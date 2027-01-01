@@ -1,7 +1,7 @@
 """Where a bake cycle is. Worked out from the ticks and dates, so it cannot drift from what was done."""
 from datetime import date
 
-from . import db, prep as P, records as R
+from . import db, packing as K, prep as P, records as R
 from .db import BookError
 
 NAMES = {"not_started": "Not started", "preparation": "Preparation", "dough": "Dough mixing", "baking": "Baking",
@@ -10,8 +10,14 @@ ORDER = list(NAMES)
 
 
 def automatic(con, cyc):
-    """The furthest stage with something ticked. Delivery: the last load is out. Completed: the bake is over and
-    the last delivery date has passed."""
+    """The furthest stage with something ticked. Delivery: the last load is out or an order has left. Completed: every
+    order is handed over. Without any packing ticks it goes by date: the bake is over and the last delivery date has passed."""
+    orders = K.rows(con, cyc["id"])
+    gone = sum(bool(o["sent_at"]) for o in orders)
+    if orders and gone == len(orders):
+        return "completed"
+    if gone or R.is_past(cyc) and any(o["packed_at"] for o in orders):
+        return "delivery"
     if R.is_past(cyc):
         last = con.execute("SELECT MAX(delivery_date) FROM \"order\" WHERE bake_cycle_id=? AND status='confirmed'", (cyc["id"],)).fetchone()[0]
         return "delivery" if last and date.fromisoformat(last) >= db.now().date() else "completed"

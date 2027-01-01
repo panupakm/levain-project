@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from . import db, order_screens as Z, prep_screens as W, quality as Q, screens as V
+from . import db, order_screens as Z, packing_screens as K, prep_screens as W, quality as Q, screens as V
 from .db import BookError
 
 HERE = Path(__file__).parent
@@ -20,6 +20,10 @@ ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (CYCLE, V.cycle_page, V.cycle_post),
     (CYCLE + "/status", V.cycle_page, V.status_post),
     (CYCLE + "/orders", Z.bake_orders_page, None),
+    (CYCLE + "/delivery", K.sheet_page, K.sheet_post),
+    (CYCLE + r"/labels(?:/(\d{1,9}))?", K.labels_page, None),
+    (CYCLE + r"/addresses(?:/(\d{1,9}))?(/plain)?", K.addresses_page, None),
+    (r"(?:/cycle/(\d{1,9}))?/shop", K.shop_page, K.shop_post),
     (r"/orders", Z.orders_page, None),
     (r"/prices", Z.prices_page, Z.prices_post),
     (r"/(orders)/new", Z.new_customer_page, Z.new_customer_post),

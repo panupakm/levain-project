@@ -92,6 +92,17 @@ was really handed over. **Change status** on the cycle page moves it ahead by ha
 9. Upgrading to 2.9.0: orders without a fee get the rule's fee, fees already saved are kept, and the old fee per delivery type
    is dropped. Upgrading to 2.10.0 keeps every saved fee, including on bike orders; clear the box to make one pending.
 
+## Packing and delivery
+
+1. Open the bake, then **Packing and delivery**. Each confirmed order has its loaves, address, amount to pay, a tracking box and
+   two ticks: **Packed**, then **Picked up / Delivered / Given to rider / Sent**. Ticks save by themselves. The sheet can be printed.
+2. **Loaf labels**: one for each loaf, with customer, loaf type, delivery method and date. **Address labels**: one for each box that is
+   not picked up, **With** or **Without shop address**. Both print on A4 and are cut along the dashed lines. Orders already handed
+   over are left out; the links on one order print that order only.
+3. **Orders > Shop address** holds the sender name, phone and address.
+4. Changing the loaves, date, method or address of a packed order removes its Packed tick and says so on the sheet.
+5. The bake is **Completed** when every order is handed over. If nothing is ticked there, it goes by date as before.
+
 ## Upgrading to 2.6.0
 
 Old bake logs, one per style, move to the container that held that style. Ticks made on the old Bake day list are not carried over.

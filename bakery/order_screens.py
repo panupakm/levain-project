@@ -202,7 +202,7 @@ def calendar(sat, chosen, shown, past):
         d = first + timedelta(days=i)
         kind, short, long = jobs.get(d, ("", "", ""))
         tag = f'<small class="job">{short}</small>' if short else ""
-        num = f'<b>{d.day}</b>{f"<i>{d:%b}</i>" if i == 0 or d.day == 1 else ""}'
+        num = f'<b>{d.day}</b>{f"<i>{d:%b}</i>" if (i == 0 or d.day == 1) and not short else ""}'
         if sat <= d <= sat + timedelta(days=6):
             on = str(d) == chosen
             cells += (f'<label class="day can {kind}"><input type="radio" name="delivery_date" value="{d}" required data-text="{O.d_text(d)}" '
@@ -233,8 +233,8 @@ def bake_choice(con, form, o, past):
     if not day:
         at, day = "new", sat
     chosen = form.get("delivery_date", o["delivery_date"] if o else "")
-    opts = "".join(f'<option value="{b["id"]}" data-day="{b["bake_date"]}"{" selected" if str(b["id"]) == at else ""}>{O.d_text(b["bake_date"])}: '
-                   f'{sum(O.ordered(con, b["id"]).values())} of {O.CONTAINERS * O.CONTAINER_MAX} loaves ordered{", plan locked" if O.locked(b) else ""}</option>' for b in bakes)
+    opts = "".join(f'<option value="{b["id"]}" data-day="{b["bake_date"]}"{" selected" if str(b["id"]) == at else ""}>{O.d_text(b["bake_date"])} ('
+                   f'{sum(O.ordered(con, b["id"]).values())} of {O.CONTAINERS * O.CONTAINER_MAX} loaves{", locked" if O.locked(b) else ""})</option>' for b in bakes)
     if new:
         opts += f'<option value="new"{" selected" if at == "new" else ""}>Create a new bake</option>'
     sats = "".join(f'<option value="{d}"{" selected" if d == sat else ""}>{O.d_text(d)}</option>' for d in new)

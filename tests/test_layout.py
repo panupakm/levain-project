@@ -198,7 +198,7 @@ class Layout(test_now.Now):
         self.req("/customers/new", {"name": "Anna"})
         for w, h in ((340, 664), (390, 664), (1000, 700), (1280, 800)):
             page = self.open(w, h, "2027-01-15T20:06:00")
-            for path in ("/", "/cycle/1", URL, URL + "/weigh", URL + "/steps", "/cycle/1/prep/bake", "/cycle/1/orders", "/cycle/1/delivery", "/orders",
+            for path in ("/", "/cycle/1", URL, URL + "/weigh", URL + "/steps", "/cycle/1/prep/bake", "/customers/1/order", "/cycle/1/delete", "/cycle/1/orders", "/cycle/1/delivery", "/orders",
                          "/customers", "/customers/1", "/history/country", "/more", "/recipes/country", "/recipes/starter", "/durations", "/prices", "/backup", "/shop"):
                 page.goto(self.base + path)
                 page.evaluate("scrollTo(0, document.documentElement.scrollHeight)")

@@ -77,6 +77,36 @@ def cycle(con, cid):
     return con.execute("SELECT * FROM bake_cycle WHERE id=?", (cid,)).fetchone()
 
 
+def contents(con, cid):
+    """What would go with this bake: [(words, count)], only what is there."""
+    n = lambda sql: con.execute(sql, (cid,)).fetchone()[0]
+    out = [("containers in the plan", n("SELECT COUNT(*) FROM batch WHERE bake_cycle_id=?")),
+           ("finished steps", n("SELECT COUNT(*) FROM prep_task WHERE bake_cycle_id=?")),
+           ("weighed ingredients", n("SELECT COUNT(*) FROM prep_weight WHERE bake_cycle_id=?") + n("SELECT COUNT(*) FROM starter_weight WHERE bake_cycle_id=?")),
+           ("bake records", n("SELECT COUNT(*) FROM bake_record WHERE bake_cycle_id=?")),
+           ("quality checks", n("SELECT COUNT(*) FROM quality_check WHERE bake_cycle_id=?"))]
+    return [(words, k) for words, k in out if k]
+
+
+def delete_cycle(con, cid):
+    """The bake and everything that belongs to it. Customers, recipes and prices stay. The caller keeps a copy of the book first.
+
+    Bake records and notes are protected by triggers; they are lifted for this one transaction only."""
+    if not con.in_transaction:
+        con.execute("BEGIN IMMEDIATE")
+    guards = con.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN ('bake_note_no_delete', 'bake_record_no_delete')").fetchall()
+    for g in guards:
+        con.execute(f'DROP TRIGGER "{g["name"]}"')
+    for table, key, parent in (("bake_note", "bake_record_id", "bake_record"), ("quality_photo", "check_id", "quality_check"),
+                               ("order_line", "order_id", "order"), ("packing", "order_id", "order")):
+        con.execute(f'DELETE FROM {table} WHERE {key} IN (SELECT id FROM "{parent}" WHERE bake_cycle_id=?)', (cid,))
+    for table in ("bake_record", "quality_check", "order", "plan_from_orders", "prep_weight", "starter_weight", "prep_task", "batch"):
+        con.execute(f'DELETE FROM "{table}" WHERE bake_cycle_id=?', (cid,))
+    con.execute("DELETE FROM bake_cycle WHERE id=?", (cid,))
+    for g in guards:
+        con.execute(g["sql"])
+
+
 def is_past(cyc):
     """Past once the Sunday handover day is over."""
     return db.now().date() > date.fromisoformat(cyc["bake_date"]) + timedelta(days=1)

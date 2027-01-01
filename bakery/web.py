@@ -20,6 +20,7 @@ ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (r"/", V.home, V.home_post),
     (CYCLE, V.cycle_page, V.cycle_post),
     (CYCLE + "/status", V.cycle_page, V.status_post),
+    (CYCLE + "/delete", V.delete_page, V.delete_post),
     (CYCLE + "/orders", Z.bake_orders_page, None),
     (CYCLE + "/delivery", K.sheet_page, K.sheet_post),
     (CYCLE + r"/labels(?:/(\d{1,9}))?", K.labels_page, None),

@@ -73,6 +73,12 @@ It is the furthest day with something ticked. **Delivery** starts when the last 
 comes by itself once the Sunday after the bake and the last delivery date have passed; the app does not know whether an order
 was really handed over. **Change status** on the bake's page moves it ahead by hand, for example to Completed on the same day.
 
+## Deleting a bake
+
+Open the bake, then **Delete this bake…**. The page lists what goes with it; if it has orders, a box must be ticked to delete those too. To
+keep an order, move it to another bake first. Customers stay. A "before-delete" copy of the whole book is saved first; restoring it from
+**More > Backup** brings the bake back but also undoes everything entered since. Photo files stay in the photos folder.
+
 ## Orders and customers
 
 1. **Orders > Add order**: pick the customer or add a new one, then enter where the order came from (LINE, FB Messenger, direct),

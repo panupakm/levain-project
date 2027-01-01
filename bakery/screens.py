@@ -191,7 +191,39 @@ def cycle_page(app, con, args, form, err):
     plan_part = (f'<h2>Plan: {total} loaves</h2><p class="dim">Enter the style and loaves for each container, in mixing order. '
                  f"One style per container, up to 8 loaves. Orders add their loaves here by themselves until Thursday 18:00.</p>{over}{planner}")
     return page(dates(c), f"""<h1>{e(dates(c))}</h1>{flag(err)}
-{status_bar(con, c)}{links}{log_part + plan_part if plan else plan_part + log_part}""", [("Bakes", "/"), (dates(c), None)])
+{status_bar(con, c)}{links}{log_part + plan_part if plan else plan_part + log_part}<h2>Delete</h2><p><a class="button quiet" href="/cycle/{cid}/delete">Delete this bake…</a></p>""", [("Bakes", "/"), (dates(c), None)])
+
+
+ONE = {"containers in the plan": "container in the plan", "finished steps": "finished step", "weighed ingredients": "weighed ingredient",
+       "bake records": "bake record", "quality checks": "quality check"}
+
+
+def delete_page(app, con, args, form, err):
+    c = get_cycle(con, args[0])
+    cid = c["id"]
+    words = {"confirmed": "", "waiting": ", waiting", "cancelled": ", cancelled"}
+    orders = con.execute('SELECT o.*, cu.name, (SELECT SUM(qty) FROM order_line WHERE order_id=o.id) n FROM "order" o JOIN customer cu ON cu.id=o.customer_id '
+                         "WHERE o.bake_cycle_id=? ORDER BY o.id", (cid,)).fetchall()
+    some = f"{len(orders)} {'order' if len(orders) == 1 else 'orders'}"
+    lost = "".join(f"<li>{k} {ONE[w] if k == 1 else w}</li>" for w, k in R.contents(con, cid))
+    listed = "".join(f'<li><a href="/orders/{o["id"]}">{e(o["name"])}</a>: {o["n"] or 0} {"loaf" if o["n"] == 1 else "loaves"}{words[o["status"]]}</li>' for o in orders)
+    order_part = (f'<h2>{some} will be deleted too</h2><ul>{listed}</ul><p>To keep an order, open it and choose another bake first. Nobody is told anything.</p>'
+                  f'<p><label><input type="checkbox" name="orders" value="{len(orders)}" required> Also delete {"this order" if len(orders) == 1 else f"these {some}"}</label></p>') if orders else ""
+    return page("Delete bake", f"""<h1>Delete the bake of {e(dates(c))}?</h1>{flag(err)}
+<form method="post">{f"<p>This is deleted with it:</p><ul>{lost}</ul>" if lost else "<p>Nothing is planned or recorded for it.</p>"}{order_part}
+<p>Customers, recipes, step times and prices stay. A copy of the whole book is saved first, under <strong>Backup</strong>.</p>
+<p><button>Delete this bake</button> <a class="button quiet" href="/cycle/{cid}">Keep it</a></p></form>""",
+                [("Bakes", "/"), (dates(c), f"/cycle/{cid}"), ("Delete", None)])
+
+
+def delete_post(app, con, args, form):
+    c = get_cycle(con, args[0])
+    n = con.execute('SELECT COUNT(*) FROM "order" WHERE bake_cycle_id=?', (c["id"],)).fetchone()[0]
+    if n and form.get("orders") != str(n):  # also when an order came in after the page was opened
+        raise BookError("This bake has orders. Check the list and tick the box to delete them too.")
+    app.backups.before_delete(c["bake_date"])
+    R.delete_cycle(con, c["id"])
+    return "/"
 
 
 def cycle_post(app, con, args, form):

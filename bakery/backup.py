@@ -63,6 +63,12 @@ class Backups:
             self.write(self._pending())
             self.marker.unlink()
 
+    def before_delete(self, bake_date):
+        """A copy of the whole book from just before a bake is deleted."""
+        name = f"before-delete-{bake_date}-{db.now():%Y-%m-%d-%H%M%S}.db"
+        self._copy(self.book, self.dir / name)
+        return name
+
     def find(self, name):
         for p in self.dir.glob("*.db"):
             if p.name == name:

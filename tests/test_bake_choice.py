@@ -61,7 +61,7 @@ class Screen(WebBase):
         self.assertRegex(html, rf'value="{sat}"[^>]* checked')
         self.assertEqual(self.req("/customers/1/order", order)[0], 200)
         html = self.req("/orders/1")[1]
-        self.assertRegex(html, r'<option value="\d+" data-day="' + sat + '" selected>[^<]*: 2 of 32 loaves ordered')
+        self.assertRegex(html, r'<option value="\d+" data-day="' + sat + r'" selected>[^<]*\(2 of 32 loaves\)')
         self.assertRegex(html, rf'value="{sat}"[^>]* checked')
         with at("2099-01-01T10:00:00"):  # long over: only its own bake, and the date cannot change
             html = self.req("/orders/1")[1]

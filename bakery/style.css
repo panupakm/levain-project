@@ -149,7 +149,7 @@ html{scroll-padding-bottom:calc(var(--nav) + 16px)}
 .cal{min-width:0}.cal[hidden]{display:none}#bake,#new_bake{width:100%}
 .week,.days14{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}.week{font-size:.8rem;color:var(--dim);margin-bottom:4px}
 .cal .day{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-width:0;min-height:72px;margin:0;padding:6px 0;border:1px solid transparent;border-radius:6px;color:var(--dim);line-height:1.2;gap:1px}
-.cal .day b{font-size:1.1rem}.cal .day i{position:absolute;top:0;right:2px;font-size:.65rem;font-style:normal}.cal .day small{display:block;margin:0;font-size:.72rem;font-weight:700;color:inherit}
+.cal .day b{font-size:1.1rem}.cal .day i{font-size:.72rem;font-style:normal}.cal .day small{display:block;margin:0;font-size:.72rem;font-weight:700;color:inherit}
 .cal .can{background:var(--card);border-color:var(--go);color:var(--ink);cursor:pointer}
 .cal .prep{background:var(--c3);color:var(--onc)}.cal .dough{background:var(--c4);color:var(--onc)}.cal .job{letter-spacing:0}
 .cal .day.bake{border:2px solid var(--c2)}.cal .day.bake .job{color:var(--c2)}

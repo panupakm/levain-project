@@ -419,6 +419,7 @@ function bakeDays(switched) {
   const isNew = bake.value === "new", box = document.getElementById("newbake");
   if (box) box.hidden = !isNew;
   const day = isNew ? document.getElementById("new_bake").value : bake.selectedOptions[0].dataset.day;
+  for (const n of document.querySelectorAll("[data-had]")) n.hidden = n.dataset.had !== day;
   for (const cal of document.querySelectorAll(".cal")) {
     const on = cal.dataset.bake === day;
     cal.hidden = cal.disabled = !on;
@@ -436,3 +437,95 @@ document.addEventListener("change", e => {
 window.addEventListener("pageshow", () => bakeDays());
 bakeDays();
 lockRows();
+
+// ---- Facebook ----
+
+// Ticks that save themselves.
+document.addEventListener("change", async e => {
+  const form = e.target.closest("form[data-auto]");
+  if (!form) return;
+  const say = form.querySelector("[role=status]"), box = e.target;
+  try {
+    const res = await fetch(form.action, {method: "POST", body: new URLSearchParams(new FormData(form))});
+    say.textContent = res.ok ? (box.checked ? box.dataset.on : box.dataset.off) || "" : "Not saved. Reload the page and try again.";
+  } catch { say.textContent = "Not saved. Is the app still running?"; }
+});
+
+// The key is checked without leaving the page, so it never has to be written back into one.
+const keyForm = document.getElementById("keyform");
+if (keyForm) {
+  const box = document.getElementById("key"), msg = document.getElementById("keymsg"), wait = document.getElementById("keywait"), b = keyForm.querySelector("button");
+  const check = async () => {
+    const body = new URLSearchParams({key: box.value});
+    msg.innerHTML = "";
+    wait.hidden = b.hidden = false;
+    box.disabled = b.disabled = true;
+    box.removeAttribute("aria-invalid");
+    let a;
+    try { a = await (await fetch("/facebook/key", {method: "POST", body})).json(); }
+    catch { a = {html: '<p class="err">Not checked. Is the app still running?</p>'}; }
+    if (a.ok) { box.value = ""; location.assign(location.pathname); return; }
+    wait.hidden = true;
+    box.disabled = b.disabled = false;
+    msg.innerHTML = a.html;
+    if (a.clear) box.value = "";
+    if (a.wait) { b.hidden = true; setTimeout(check, a.wait * 1000); return; }
+    box.setAttribute("aria-invalid", "true");
+    box.focus();
+  };
+  keyForm.addEventListener("submit", e => { e.preventDefault(); if (!b.hidden) check(); });
+}
+
+const net = document.getElementById("online");
+if (net) fetch("/facebook/online").then(r => r.json()).catch(() => ({ok: false})).then(({ok}) => {
+  net.className = ok ? "ok" : "err";
+  net.textContent = ok ? net.dataset.ok || "This computer is online" : net.dataset.no || "No internet. Connect this computer, then try again.";
+});
+
+// A chat on a phone shows its messages or the order. Switching keeps what was typed.
+const pair = document.querySelector(".pair");
+function showTab(name) {
+  pair.dataset.show = name;
+  for (const b of document.querySelectorAll(".seg [data-tab]")) b.dataset.tab === name ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current");
+}
+if (pair) {
+  showTab(location.hash === "#order" ? "order" : pair.dataset.show);
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-tab]");
+    if (b) { showTab(b.dataset.tab); scrollTo(0, 0); }
+  });
+}
+
+// New messages and results appear by themselves. Asking this app never causes a check at Facebook.
+const watching = document.getElementById("watch");
+if (watching) {
+  const soon = () => watching.dataset.busy || watching.dataset.reload ? 1500 : 10000;
+  const look = async () => {
+    try {
+      const {v} = await (await fetch("/facebook/state")).json();
+      if (String(v) !== watching.dataset.v) {
+        if (watching.dataset.reload) return location.reload();
+        const fresh = new DOMParser().parseFromString(await (await fetch(location.pathname)).text(), "text/html");
+        for (const id of ["fbconn", "fblist", "msgs"]) {
+          const now = document.getElementById(id), next = fresh.getElementById(id);
+          if (now && next && now.innerHTML !== next.innerHTML) now.replaceChildren(...next.childNodes);
+        }
+        const w = fresh.getElementById("watch");
+        if (w) {
+          watching.dataset.v = w.dataset.v;
+          if (w.dataset.busy) watching.dataset.busy = "1"; else delete watching.dataset.busy;
+        }
+      }
+    } catch { /* the app is not running; ask again later */ }
+    setTimeout(look, soon());
+  };
+  setTimeout(look, soon());
+}
+
+// Each step starts at its heading, or at what went wrong.
+const first = document.querySelector("main [data-focus]");
+if (first) {
+  const bad = document.querySelector("main .flag[role=alert]"), to = bad || first;
+  to.tabIndex = -1;
+  to.focus({preventScroll: !bad});
+}

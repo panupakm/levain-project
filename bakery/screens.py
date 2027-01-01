@@ -15,6 +15,14 @@ class NotFound(Exception):
     pass
 
 
+class NotAllowed(Exception):
+    """Something only the computer running the app may do, or a phone may not see."""
+
+
+# What the menu and the Orders tabs say about Facebook; web.py sets it for each request.
+FB = {"news": 0, "tab": False, "note": ""}
+
+
 def e(v):
     return escape(str(v), quote=True)
 
@@ -46,6 +54,7 @@ MORE = [
     ("/recipes/country", "Recipes", "Grams per loaf, and the stiff starter", '<path class="f" d="M6 4h12v16H6z"/><path class="cut" d="M9 9h6M9 13h6"/>'),
     ("/durations", "Step times", "Minutes per step, oven load and temperature", '<circle class="f" cx="12" cy="12" r="8"/><path class="cut" d="M12 8v4l3 2"/>'),
     ("/prices", "Prices and fees", "Loaf prices and delivery", '<path class="f" d="M4 12V4h8l8 8-8 8z"/><path class="cut" d="M8 8h.01"/>'),
+    ("/facebook", "Facebook Page", "Get orders from your Page's messages", '<path class="f" d="M4 5h16v11h-9l-4 4v-4H4z"/><path class="cut" d="M8 9h8M8 12h5"/>'),
     ("/backup", "Backup", "Save or restore the book", '<path d="M12 4v10M8 10l4 4 4-4M5 19h14"/>'),
 ]
 
@@ -56,7 +65,10 @@ def menu(at):
 
     def item(href, label, icon, here, kind=""):
         return (f'<a href="{href}"{kind}{" aria-current=page" if here else ""}>'
-                f'<svg viewBox="0 0 24 24" aria-hidden="true">{icon}</svg><span>{label}</span></a>')
+                f'<svg viewBox="0 0 24 24" aria-hidden="true">{icon}</svg><span>{label}</span>{news if href == "/orders" and not here else ""}</a>')
+
+    n = FB["news"]
+    news = f'<span class="count" aria-hidden="true">{n}</span><span class="sr">, {n} new {"chat" if n == 1 else "chats"}</span>' if n else ""
 
     under = at == "/more" or at in [m[0] for m in MORE]
     return ('<nav class="nav" aria-label="Main">' + "".join(item(h, t, i, h == at) for h, t, _, i in MENU)
@@ -65,7 +77,7 @@ def menu(at):
 
 
 def more_page(app, con, args, form, err):
-    rows = "".join(f'<li><a href="{h}"><span class="g">{t}<small>{what}</small></span><span aria-hidden="true">›</span></a></li>' for h, t, what, _ in MORE)
+    rows = "".join(f'<li><a href="{h}"><span class="g">{t}<small>{e(FB["note"]) if h == "/facebook" and FB["note"] else what}</small></span><span aria-hidden="true">›</span></a></li>' for h, t, what, _ in MORE)
     return page("More", f'<h1>More</h1><ul class="list links">{rows}</ul>', at="/more")
 
 
@@ -492,7 +504,8 @@ def backup_page(app, con, args, form, err):
 <p>A copy is written after midnight for each day you use the app, and when you stop it. The last {KEEP} days are kept.</p>
 <form method="post"><button>Back up now</button></form><h2>Copies</h2>{rows or '<p>No copies yet.</p>'}
 <p class="dim text">Stored in {e(app.backups.dir)}. They are on the same disk as the book, so copy the folder elsewhere from time to time.</p>
-<p class="dim text">Loaf photos are not inside these copies. They stay in {e(app.book.parent / "photos")}; copy that folder too.</p>""")
+<p class="dim text">Loaf photos are not inside these copies. They stay in {e(app.book.parent / "photos")}; copy that folder too.</p>
+<p class="dim text">Facebook messages are not inside these copies. After moving to a new computer, connect your Page again to bring in the latest ones.</p>""")
 
 
 def backup_post(app, con, args, form):
@@ -507,6 +520,7 @@ def restore_page(app, con, args, form, err):
 <p class="flag">Restoring {e(p.name)} replaces everything in the current book. The two are not merged, so anything entered since that copy will be gone from the book.</p>
 {count_table([("Current book", db.counts(app.book)), ("This copy", db.counts(p))])}
 <p>The current book is saved as a “before-restore” copy first.</p>
+{'<div class="note"><p><strong>Facebook chats stay as they are.</strong> Messages are not in the book or its copies. Chats you linked to a customer after this copy may need linking again.</p></div>' if FB["tab"] else ""}
 <form method="post"><p><label><input type="checkbox" name="sure" value="yes" required> Replace the current book with this copy</label></p>
 <button>Replace book</button> <a href="/backup">Cancel</a></form>""", [("Backup", "/backup"), ("Restore", None)])
 
@@ -514,8 +528,10 @@ def restore_page(app, con, args, form, err):
 def restore_post(app, con, args, form):
     if form.get("sure") != "yes":
         raise BookError("Tick the box to confirm the replacement.")
+    cuts = app.fb.before_restore(con)
     con.close()  # Windows cannot replace a file that is open
     app.backups.restore(args[0])
+    app.fb.after_restore(cuts, args[0])
     return "/backup/done"
 
 

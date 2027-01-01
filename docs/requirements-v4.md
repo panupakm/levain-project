@@ -29,7 +29,7 @@ grams, Thursday prep sheet, handover list, payment flag. Shipped. Unchanged here
 
 ## 2. Requirements
 
-Nine, numbered and testable. **P0 = must exist before the next bake he actually runs. P1 = the cycle after.
+Ten, numbered and testable. **P0 = must exist before the next bake he actually runs. P1 = the cycle after.
 P2 = later; do not build early.** Each one names what proves it done.
 
 ### R1 — Bake log (P0)
@@ -128,6 +128,29 @@ the next bake two weeks later, so the sale is simply lost.
 - **AC9.2** `RUNBOOK.md` gains a restore step that is **executed once** during the rehearsal: copy back, start,
   and the counts match (orders, customers, cycles).
 - **AC9.3** A restore never merges two books; it replaces one, and it says so on screen first.
+
+### R10: Orders from Facebook messages (added 2027-01-01)
+
+**Why.** Customers order by messaging the shop's Facebook Page, and each order is retyped into the app.
+
+**What.** The app fetches the Page's Messenger chats and shows them beside the existing order form. The owner saves every order himself. It is optional: entering orders by hand works as before.
+
+**Acceptance criteria**
+- **AC10.1** A setup wizard connects the Page, resumes where it was left, and can be stopped without changing orders or customers.
+- **AC10.2** The inbox opens only after the text of a message from someone with no role on the Page or the Meta app has been read.
+- **AC10.3** The app checks at start, every 5 minutes while running, and on "Check now". It reads a chat's messages only when that chat has changed.
+- **AC10.4** An order from a chat uses the app's own order form and rules, with FB Messenger as the channel. Nothing is filled in from the message, including loaves, date and address. Pressing save twice saves one order.
+- **AC10.5** The app sends nothing to customers. It offers an English or Thai summary to copy. Thai ends in "ค่ะ", and waiting customers are told nothing about paying.
+- **AC10.6** Without internet, with a refused key, or when Facebook limits calls, the rest of the app keeps working and the screen says which it is.
+- **AC10.7** Message text, names shown on chats and the key are never in the book, its backups, logs or Git. The key is never sent back to a browser.
+- **AC10.8** Chats are readable on phones by default, with a switch to turn that off. On Railway there is no such switch: any device that can open the app can read the chats, and the app says so.
+- **AC10.9** "Delete these messages" removes one chat's messages after a confirmation. The customer, their orders and the chat on Facebook stay.
+- **AC10.10** A chat's messages are deleted automatically 90 days after it was marked done. To do chats are never deleted automatically. Undoing done, or a new customer message, cancels the countdown; marking it done again starts a new 90 days. If the app was off on the day, it deletes at the next start.
+- **AC10.11** Automatic deletion works without internet and after disconnecting, and keeps the same things as AC10.9.
+- **AC10.12** Deleted messages do not return at the next check, after connecting again, or after restoring an older book on the same computer. If the customer writes again, only the newer messages appear.
+- **AC10.13** Deleted text is really gone from the app's files, including the database's free space and write-ahead log.
+- **AC10.14** Disconnecting keeps chats by default, with deleting them as a separate choice.
+- **AC10.15** Connecting, changing the key, disconnecting, stopping setup and deleting messages work only on the computer running the app. On Railway only, a startup option that is off by default allows them from any device that can open the app through Tailscale. Requests from other websites are refused in both cases.
 
 ---
 
@@ -265,5 +288,7 @@ tests are green.
 ## 9. Not asking for, and please do not add
 
 Customer self-ordering · online payment · inventory · accounting or tax reports · multi-user roles · native app ·
-notifications · Messenger stage 2 · wholesale pricing · any address parsing from message text (killed at #66 on
+notifications · wholesale pricing · any address parsing from message text (killed at #66 on
 purpose — the failure class went with it).
+
+Changed 2027-01-01 by the owner: Facebook orders are now wanted, as R10 describes. Customer self-ordering, sending messages from the app, notifications, and reading addresses from message text are still not wanted.

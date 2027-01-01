@@ -330,7 +330,21 @@ CREATE TABLE shop (
   name TEXT NOT NULL, phone TEXT, address TEXT NOT NULL
 );
 """
-VERSION = 11  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
+# Version 12: Facebook chats (R10, owner, 2027-01-01). No message text, no names of people and no key: those stay outside the book.
+SCHEMA_12 = """
+CREATE TABLE fb_page (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  page_id TEXT NOT NULL, name TEXT NOT NULL
+);
+CREATE TABLE fb_chat (
+  chat_id TEXT PRIMARY KEY,
+  customer_id INTEGER REFERENCES customer(id),
+  order_id INTEGER REFERENCES "order"(id) ON DELETE SET NULL,
+  cut_t INTEGER, cut_ids TEXT, cut_on TEXT,            -- messages up to here were deleted and must not come back
+  cut_auto INTEGER NOT NULL DEFAULT 0 CHECK (cut_auto IN (0,1))
+);
+"""
+VERSION = 12  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
 
 # The owner's weights, 2027-01-01. style: (items replaced by these, [(matches, name, grams per loaf)])
 OWNER_WEIGHTS = {
@@ -472,6 +486,10 @@ def migrate(path, keep_copy=True):
                     raise BookError("The upgrade found records that do not match. The book has not been changed.")
             if had < 11 <= VERSION:
                 for statement in SCHEMA_11.split(";\n"):
+                    if statement.strip():
+                        con.execute(statement)
+            if had < 12 <= VERSION:
+                for statement in SCHEMA_12.split(";\n"):
                     if statement.strip():
                         con.execute(statement)
             con.execute(f"PRAGMA user_version = {VERSION}")

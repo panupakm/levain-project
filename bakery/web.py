@@ -1,5 +1,6 @@
 """Small local web server. Standard library only, so there is nothing to install."""
 import ipaddress
+import json
 import os
 import re
 import threading
@@ -9,12 +10,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from . import db, order_screens as Z, packing_screens as K, prep_screens as W, quality as Q, screens as V
+from . import db, facebook_screens as B, order_screens as Z, packing_screens as K, prep_screens as W, quality as Q, screens as V
 from .db import BookError
+from .facebook import Facebook
 
 HERE = Path(__file__).parent
 STATIC = {"/style.css": "text/css", "/app.js": "text/javascript",
           **{f"/fonts/b{w}.woff2": "font/woff2" for w in (500, 600, 700)}}
+CHAT = r"/chats/([0-9a-f]{24})"
 CYCLE, STYLE = r"/cycle/(\d{1,9})", r"([a-z]+)"
 ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (r"/", V.home, V.home_post),
@@ -27,6 +30,14 @@ ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (CYCLE + r"/addresses(?:/(\d{1,9}))?(/plain)?", K.addresses_page, None),
     (r"(?:/cycle/(\d{1,9}))?/shop", K.shop_page, K.shop_post),
     (r"/orders", Z.orders_page, None),
+    (r"/chats(?:/(done))?", B.chats_page, B.chats_post),
+    (CHAT, B.chat_page, B.chat_post),
+    (CHAT + "/delete", B.delete_page, B.delete_post),
+    (CHAT + r"/saved/(\d{1,9})", B.saved_page, B.saved_post),
+    (r"/facebook", B.settings_page, B.settings_post),
+    (r"/facebook/setup/([1-5])", B.setup_page, B.setup_post),
+    (r"/facebook/disconnect", B.disconnect_page, B.disconnect_post),
+    (r"/facebook/stop", B.stop_page, B.stop_post),
     (r"/more", V.more_page, None),
     (r"/prices", Z.prices_page, Z.prices_post),
     (r"/(orders)/new", Z.new_customer_page, Z.new_customer_post),
@@ -86,12 +97,20 @@ def problem(title, text):
 
 
 class App:
-    def __init__(self, book, backups):
+    def __init__(self, book, backups, anywhere=False):
         self.book, self.backups = book, backups
         self.edit = False  # this request asked to change saved data (?edit=1)
+        self.anywhere = anywhere  # --manage-from-any-device: for a private server, where no browser is "this computer"
+        self.local = False  # this request comes from the computer running the app
         self.lock = threading.Lock()  # one request at a time, so a restore never races a save
+        self.fb = Facebook(book, self.lock)
+        con = db.connect(book)
+        try:
+            self.fb.tidy(con)
+        finally:
+            con.close()
 
-    def handle(self, method, path, form, edit=False):
+    def handle(self, method, path, form, edit=False, local=False):
         """Returns (status, html, redirect address)."""
         for pattern, get, post in ROUTES:
             m = pattern.fullmatch(path)
@@ -100,13 +119,14 @@ class App:
         else:
             return 404, problem("Page not found", ""), None
         with self.lock:
-            self.edit = edit
+            self.edit, self.local = edit, local
             self.backups.used()
             status, err, shown = 200, None, {}
             try:
                 if method == "POST":
                     con = db.connect(self.book)
                     try:
+                        B.set_menu(self, con)
                         where = post(self, con, m.groups(), form)
                         if post is not V.restore_post:  # that one has already closed con
                             con.commit()
@@ -117,11 +137,14 @@ class App:
                         con.close()  # anything uncommitted is rolled back
                 con = db.connect(self.book)
                 try:
+                    B.set_menu(self, con)
                     return status, get(self, con, m.groups(), shown, err), None
                 finally:
                     con.close()
             except V.NotFound:
                 return 404, problem("Page not found", ""), None
+            except V.NotAllowed as x:
+                return 403, problem("Continue on the computer", str(x)), None
             except BookError as x:
                 return 400, problem("That did not work", str(x)), None
 
@@ -134,6 +157,15 @@ def local_host(header):
     try:
         host = urlsplit("//" + header).hostname or ""
         return host == "localhost" or bool(ipaddress.ip_address(host))
+    except ValueError:
+        return False
+
+
+def on_this_computer(client, header):
+    """A loopback connection alone is not enough: a forwarder on this machine makes every visitor look local."""
+    try:
+        host = urlsplit("//" + header).hostname or ""
+        return ipaddress.ip_address(client).is_loopback and (host == "localhost" or ipaddress.ip_address(host).is_loopback)
     except ValueError:
         return False
 
@@ -177,6 +209,14 @@ def make_server(app, host, port):
                 if data is None:
                     return self.reply(404, "This photo is not in the photos folder.", "text/plain")
                 return self.reply(200, data, "image/" + name[1].replace("jpg", "jpeg"), keep=True)
+            # Forwarding headers never grant anything; having one is enough to refuse.
+            local = on_this_computer(self.client_address[0], host) and not any(h in self.headers for h in ("Forwarded", "X-Forwarded-For", "X-Real-Ip"))
+            if app.anywhere:  # the visitor's address says nothing there, so a change must prove that it comes from the app's own page
+                local = method == "GET" or bool(self.headers.get("Origin"))  # one from another site is refused below
+            if method == "GET" and path == "/facebook/state":
+                return self.reply(200, json.dumps({"v": app.fb.v}), "application/json")
+            if method == "GET" and path == "/facebook/online":
+                return self.reply(200, json.dumps({"ok": app.fb.online()}), "application/json")
             form = {}
             if method == "POST":
                 origin = self.headers.get("Origin")
@@ -191,7 +231,14 @@ def make_server(app, host, port):
                 except ValueError:
                     return self.reply(400, "The form could not be read as UTF-8 text.", "text/plain")
             try:
-                status, body, where = app.handle(method, path, form, "edit=1" in urlsplit(self.path).query.split("&"))
+                # These two wait for the internet, so they run outside the lock that everything else shares.
+                if method == "POST" and path == "/facebook/key":
+                    if not local:
+                        return self.reply(403, "The key can be entered only on the computer running the app.", "text/plain")
+                    return self.reply(200, json.dumps(B.key_answer(*app.fb.try_key(form.get("key", "")))), "application/json")
+                if method == "POST" and path == "/facebook/setup/1" and form.get("do") == "next":
+                    form["online"] = "1" if app.fb.online() else ""
+                status, body, where = app.handle(method, path, form, "edit=1" in urlsplit(self.path).query.split("&"), local)
             except Exception:
                 traceback.print_exc()
                 status, where = 500, None

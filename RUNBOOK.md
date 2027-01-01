@@ -89,7 +89,7 @@ keep an order, move it to another bake first. Customers stay. A "before-delete" 
 
 1. **Orders > Add order**: pick the customer or add a new one, then enter where the order came from (LINE, FB Messenger, direct),
    delivery date, loaves, and delivery: pick up at home, delivery at location, bike (Lalamove, Grab, LINE MAN), Flash, J&T or another carrier. Orders are typed
-   in; the app is not connected to LINE or Facebook.
+   in, also when they come from a Facebook chat (see below).
 2. Choose the **Bake** from the list, or **Create a new bake** and its Saturday; a new bake is added when the order is saved. Then tap the
    **Delivery date**, the day the customer gets the bread: the bake Saturday or one of the six days after it. The calendar marks the
    preparation, dough and bake days. Changing the bake clears the delivery date, so it is always chosen on purpose.
@@ -109,6 +109,29 @@ keep an order, move it to another bake first. Customers stay. A "before-delete" 
    current price.
 9. Upgrading to 2.9.0: orders without a fee get the rule's fee, fees already saved are kept, and the old fee per delivery type
    is dropped. Upgrading to 2.10.0 keeps every saved fee, including on bike orders; clear the box to make one pending.
+
+## Orders from Facebook
+
+The app can show your Page's Messenger chats next to the order form. It only reads: it never replies, and you save every order.
+It is optional, and nothing is contacted until you set it up.
+
+1. **More > Facebook Page > Start setup**, on the computer running the app. Five steps: check, create an app at Meta, paste the
+   Page key, test with a real customer's message, choose chats. **Finish later** keeps your place; **Stop setup** ends it.
+2. New messages appear under **Orders > Chats**. The app checks when it starts, every 5 minutes while it runs, and on **Check now**.
+   Facebook lets it read only the latest 20 messages of a chat.
+3. Open a chat, choose the customer once, then fill in the order. Nothing is filled in from the message. After saving, copy the
+   English or Thai summary and paste it in Messenger yourself. **Mark as done** when you have replied; a new message brings it back.
+4. **Deleting.** **Delete these messages** removes one chat's messages from the app; it cannot be undone. Done chats are deleted
+   by themselves 90 days after you marked them done. To do chats never are. Customers, orders and Facebook itself do not change.
+5. **Where it is kept.** The key and the messages are in `data/facebook/`, outside the book and its copies. Never share that folder. On a new
+   computer, connect again and choose the chats to bring in.
+6. **Phones on the Wi-Fi** can read the chats unless you turn that off under More > Facebook Page. Connecting, disconnecting and
+   deleting work only on the computer running the app.
+7. Use one copy of the app with Facebook. Two connected copies each keep their own chats and Done marks.
+8. **Private server only:** `app.py --manage-from-any-device` lets any device that can open the app connect, disconnect and delete.
+   The app has no login, so the network's own access rules are the only lock. Never use it with `--lan` at home. `start.py` does not set it.
+9. Upgrading to 2.16.0 adds two tables to the book (version 12). A copy is kept as `before-upgrade-...`; older versions of the app
+   cannot open an upgraded book.
 
 ## Packing and delivery
 

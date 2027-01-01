@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from . import db, orders as O, records as R
 from .db import STYLE_NAME
 from .screens import status_tag as stage_tag
-from .screens import ADD, NotFound, crumbs_for, dates, e, flag, get_cycle, page, saved_form
+from .screens import ADD, FB, NotFound, crumbs_for, dates, e, flag, get_cycle, page, saved_form
 
 CUSTOMERS, ORDERS = ("Customers", "/customers"), ("Orders", "/orders")
 # The Enter key presses the first button of a form; this keeps it from picking "Same person" or "Save as waiting".
@@ -74,8 +74,11 @@ def people(con, rows, href):
 # ---- customers ----
 
 def order_tabs(at):
+    n = FB["news"]
+    count = f'<span class="count">{n}<span class="sr"> new</span></span>' if n else ""
+    tabs = (ORDERS, ("Chats", "/chats"), CUSTOMERS) if FB["tab"] else (ORDERS, CUSTOMERS)
     return '<div class="seg" role="navigation" aria-label="Orders and customers">' + "".join(
-        f'<a href="{href}"{" aria-current=page" if href == at else ""}>{label}</a>' for label, href in (ORDERS, CUSTOMERS)) + "</div>"
+        f'<a href="{href}"{" aria-current=page" if href == at else ""}>{label}{count if href == "/chats" else ""}</a>' for label, href in tabs) + "</div>"
 
 
 def customers_page(app, con, args, form, err):
@@ -83,9 +86,8 @@ def customers_page(app, con, args, form, err):
 <p><a class="button" href="/customers/new">Add customer</a></p>{people(con, O.customers(con), lambda c: f"/customers/{c['id']}")}""", at="/customers")
 
 
-def new_customer_page(app, con, args, form, err):
-    """Adds a person; from Orders it first offers the people already in the book."""
-    ordering = args[0] == "orders"
+def same_person(con, form, err):
+    """After a refused new customer: the people it may be."""
     found = ""
     if err:
         try:
@@ -99,6 +101,12 @@ def new_customer_page(app, con, args, form, err):
             found += '<p><button class="quiet" name="different" value="1">Someone else: add as new</button></p>'
         elif who:
             found += '<p class="dim">A phone number belongs to one customer only.</p>'
+    return found
+
+
+def new_customer_page(app, con, args, form, err):
+    """Adds a person; from Orders it first offers the people already in the book."""
+    ordering, found = args[0] == "orders", same_person(con, form, err)
     v = lambda k: form.get(k, "")
     add = f"""<form method="post" data-log>{ENTER}{flag(err)}{found}
 {field("name", "Name", v("name"), extra=' autocomplete="off"')}{field("phone", "Phone number", v("phone"), "tel", ' autocomplete="off"')}
@@ -219,8 +227,8 @@ def calendar(sat, chosen, shown, past):
             '<p class="picked" aria-live="polite"></p></fieldset>')
 
 
-def bake_choice(con, form, o, past):
-    """Which bake, then the delivery date on that bake's calendar."""
+def bake_choice(con, form, o, past, had=None):
+    """Which bake, then the delivery date on that bake's calendar. had: {bake day: note shown while that bake is chosen}."""
     own = R.cycle(con, o["bake_cycle_id"]) if o else None
     bakes = [own] if past else O.open_bakes(con)
     new = [] if past else O.new_bake_days(con)
@@ -242,11 +250,12 @@ def bake_choice(con, form, o, past):
     extra = (f'<div id="newbake"{"" if at == "new" else " hidden"}><label for="new_bake">Bake day of the new bake</label><select id="new_bake" name="new_bake">{sats}</select>'
              '<p class="dim">The new bake is added when you save this order.</p></div>') if new else ""
     return (f'<p><label for="bake">Bake</label><select id="bake" name="bake">{opts}</select></p>{extra}'
+            + "".join(f'<div class="note" role="status" data-had="{d}"{"" if d == day else " hidden"}>{note}</div>' for d, note in (had or {}).items())
             + "".join(calendar(d, chosen, d == day, past) for d in [b["bake_date"] for b in bakes] + new))
 
 
-def order_form(con, c, form, err, o=None):
-    """o: the order being changed. What was typed wins after an error."""
+def order_form(con, c, form, err, o=None, had=None):
+    """o: the order being changed. had: given for an order from a Facebook chat, see bake_choice. What was typed wins after an error."""
     cid, items = c["id"], O.lines(con, o["id"]) if o else {}
     past = o and R.is_past(R.cycle(con, o["bake_cycle_id"]))
     last = con.execute('SELECT * FROM "order" WHERE customer_id=? ORDER BY id DESC LIMIT 1', (cid,)).fetchone()
@@ -277,8 +286,8 @@ def order_form(con, c, form, err, o=None):
     token = e(form.get("token") or secrets.token_hex(8))
     fix = "Choose a saved address, or type a new one. A new one is added to the customer." if places else "It is added to the customer."
     return f"""<form method="post" data-log>{ENTER}{flag(err)}{wait}<input type="hidden" name="token" value="{token}">
-{radios("channel", "Ordered through", O.CHANNELS.items(), v("channel"))}
-{bake_choice(con, form, o, past)}
+{radios("channel", "Ordered through", O.CHANNELS.items(), v("channel")) if had is None else '<input type="hidden" name="channel" value="facebook"><p class="dim">Ordered through: FB Messenger</p>'}
+{bake_choice(con, form, o, past, had)}
 <fieldset><legend>Loaves</legend><div class="qty">{qty}</div></fieldset>
 {radios("delivery_type", "Delivery", O.DELIVERY.items(), v("delivery_type"))}
 <div id="where">{radios("address_id", "Deliver to", places, pick) if places else ""}{ADD.format(area("address", "New address" if places else "Deliver to", form.get("address", "")) + f'<p class="dim">{fix}</p>')}</div>
@@ -379,7 +388,8 @@ def orders_page(app, con, args, form, err):
         n, wait = (sum(r["status"] == s for r in rows) for s in ("confirmed", "waiting"))
         out += (f'<div class="row"><a href="/cycle/{c["id"]}/orders">{e(dates(c))}</a><span class="dim">{n} {"order" if n == 1 else "orders"}, '
                 f'{sum(O.ordered(con, c["id"]).values())} loaves</span>{f"<span class=tag>{wait} waiting</span>" if wait else ""}{stage_tag(con, c)}</div>')
-    return page("Orders", f'{order_tabs("/orders")}<h1>Orders</h1><p><a class="button" href="/orders/new">Add order</a> <a class="button quiet" href="/prices">Prices and fees</a> <a class="button quiet" href="/shop">Shop address</a></p>{out or "<p>No orders yet.</p>"}', at="/orders")
+    from .facebook_screens import orders_card
+    return page("Orders", f'{order_tabs("/orders")}<h1>Orders</h1>{orders_card(app, con)}<p><a class="button" href="/orders/new">Add order</a> <a class="button quiet" href="/prices">Prices and fees</a> <a class="button quiet" href="/shop">Shop address</a></p>{out or "<p>No orders yet.</p>"}', at="/orders")
 
 
 def fee_text(r):

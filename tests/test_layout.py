@@ -28,6 +28,9 @@ class Layout(test_now.Now):
 
     def setUp(self):
         super().setUp()
+        self.browser()
+
+    def browser(self):
         # Our own Chromium process: Playwright's close() can wait forever for its crash helper.
         home = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)

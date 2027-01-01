@@ -30,6 +30,8 @@ def main():
     p.add_argument("--book", type=Path, default=Path(__file__).parent / "data" / "bakery.db")
     p.add_argument("--port", type=int, default=8020)
     p.add_argument("--lan", action="store_true", help="let phones on the same Wi-Fi open it")
+    p.add_argument("--manage-from-any-device", action="store_true", help="private server only: any device that can open the app may connect "
+                   "or disconnect Facebook and delete chats")
     p.add_argument("--counts", action="store_true", help="print the book's row counts and exit")
     a = p.parse_args()
     book = a.book.resolve()
@@ -47,7 +49,7 @@ def main():
     except db.BookError as x:
         sys.exit(str(x))
 
-    app = App(book, backups)
+    app = App(book, backups, a.manage_from_any_device)
     try:
         server = make_server(app, "0.0.0.0" if a.lan else "127.0.0.1", a.port)
     except OSError as x:
@@ -66,6 +68,7 @@ def main():
                     print(f"BACKUP FAILED, will retry: {x}", file=sys.stderr, flush=True)
 
     threading.Thread(target=nightly, daemon=True).start()
+    app.fb.start()
     signal.signal(signal.SIGTERM, stop)
     print(f"Bakery {__version__}, book: {book}\nOn this computer: http://localhost:{a.port}", flush=True)
     if a.lan:
@@ -77,6 +80,8 @@ def main():
         pass
     finally:
         done.set()
+        app.fb.stopping = True
+        app.fb.wake.set()
         server.server_close()
         with app.lock:
             backups.close()

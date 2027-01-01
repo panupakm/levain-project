@@ -35,16 +35,16 @@ def trail(crumbs):
 
 
 # The main menu. To swap History and Recipes, move their lines between the two lists.
-# address, label, what it holds (shown on More), icon
+# address, label, what it holds (shown on More), icon. In the open section, class f is filled and class cut is drawn on top of it.
 MENU = [
-    ("/", "Bakes", "Every bake and its plan", '<path d="M4 11a8 6 0 0 1 16 0v7a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M9 9l2 3M13 8l2 3"/>'),
-    ("/orders", "Orders", "Orders and customers", '<path d="M6 8h12l1 12H5z"/><path d="M9 8a3 3 0 0 1 6 0"/>'),
+    ("/", "Bakes", "Every bake and its plan", '<path class="f" d="M4 11a8 6 0 0 1 16 0v7a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path class="cut" d="M9 9l2 3M13 8l2 3"/>'),
+    ("/orders", "Orders", "Orders and customers", '<path class="f" d="M6 8h12l1 12H5z"/><path d="M9 8a3 3 0 0 1 6 0"/>'),
     ("/history/country", "History", "The last three bakes side by side", '<path d="M5 20V11M12 20V4M19 20v-6"/>'),
 ]
 MORE = [
-    ("/recipes/country", "Recipes", "Grams per loaf, and the stiff starter", '<path d="M6 4h12v16H6z"/><path d="M9 9h6M9 13h6"/>'),
-    ("/durations", "Step times", "Minutes per step, oven load and temperature", '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>'),
-    ("/prices", "Prices and fees", "Loaf prices and delivery", '<path d="M4 12V4h8l8 8-8 8z"/><path d="M8 8h.01"/>'),
+    ("/recipes/country", "Recipes", "Grams per loaf, and the stiff starter", '<path class="f" d="M6 4h12v16H6z"/><path class="cut" d="M9 9h6M9 13h6"/>'),
+    ("/durations", "Step times", "Minutes per step, oven load and temperature", '<circle class="f" cx="12" cy="12" r="8"/><path class="cut" d="M12 8v4l3 2"/>'),
+    ("/prices", "Prices and fees", "Loaf prices and delivery", '<path class="f" d="M4 12V4h8l8 8-8 8z"/><path class="cut" d="M8 8h.01"/>'),
     ("/backup", "Backup", "Save or restore the book", '<path d="M12 4v10M8 10l4 4 4-4M5 19h14"/>'),
 ]
 

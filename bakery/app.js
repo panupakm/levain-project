@@ -88,7 +88,7 @@ document.addEventListener("change", e => {
 const hhmm = m => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const mins = n => n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${n % 60} min` : ""}`;
 const nowMin = () => Math.floor((Date.now() - document.querySelector("[data-base]").dataset.base) / 60000);
-let busy = false, calm = 0, pressed = null, bar = 0;
+let busy = false, calm = 0, pressed = null;
 
 function clockTick() {  // times on the card and the "now" line, while the page stays open
   const job = document.getElementById("job");
@@ -121,7 +121,8 @@ function send(fields) {
         {method: "POST", body: new URLSearchParams({now: "1", ...fields}), signal: stop.signal});
       const page = new DOMParser().parseFromString(await res.text(), "text/html");
       if (!res.ok || !page.getElementById("now"))
-        return {problem: "Not saved. " + (page.querySelector(".flag[role=alert]")?.textContent || "Reload the page and try again.")};
+        return {refused: !!page.querySelector(".flag[role=alert]"),
+          problem: "Not saved. " + (page.querySelector(".flag[role=alert]")?.textContent || "Reload the page and try again.")};
       showNow(page);
       return {set: new URL(res.url).searchParams.get("set")};
     } catch { return {problem: "Not saved. Is the app still running?"}; }
@@ -141,6 +142,7 @@ function showNow(page) {
   calm = Date.now() + 700;  // a double tap must not finish the next job too
   dirty = !!document.querySelector("[data-failed]");
   clockTick();
+  showLast();
 }
 
 async function finish(b) {
@@ -149,7 +151,6 @@ async function finish(b) {
   busy = dirty = true;
   pressed ??= {key, at: nowMin()};
   b.textContent = "Saving…";
-  document.getElementById("toast")?.setAttribute("hidden", "");
   oops.hidden = true;
   const {set, problem} = await send({task: key, what: "done"});
   busy = false;
@@ -159,41 +160,67 @@ async function finish(b) {
   oops.hidden = false;
 }
 
+// The latest finished step, kept for this tab so that Undo is still there after looking at Weigh and coming back.
+const SLOT = "undo " + location.pathname;
+let memo = null;
+function keep(v) {
+  memo = v;
+  try { v ? sessionStorage.setItem(SLOT, JSON.stringify(v)) : sessionStorage.removeItem(SLOT); } catch { /* storage is off */ }
+}
+function kept() {
+  try { return JSON.parse(sessionStorage.getItem(SLOT)) || memo; } catch { return memo; }
+}
+function showLast() {  // only while that step is unchanged and still the last one of its container
+  const last = kept();
+  if (!last) return;
+  if (JSON.parse(document.getElementById("below").dataset.undo)[last.key] === last.set) undoRow(last);
+  else keep(null);
+}
+function undoRow(last) {
+  return toast(`${last.name}, saved ${last.set.slice(11, 16)}`, "Undo", () => undo(last));
+}
+
 function saved(key, name, set) {
   document.querySelector("#job .go")?.focus({preventScroll: true});
-  if (set) toast(`${name}, ${set.slice(11, 16)}`, "Undo", () => undo(key, set));
-  else toast("This step was already saved.");
+  keep(set ? {key, name, set} : null);
+  say(set ? undoRow(kept()) : toast("This step was already saved."));
 }
 
-async function undo(key, set) {
-  toast("Undoing…", "", null, true);
-  const {problem} = await send({task: key, what: "undo", actual: set});
-  if (problem) toast(problem.replace("Not saved.", "Not undone."), "Try again", () => undo(key, set), true);
-  else toast("Undone. The times are back as they were.");
+async function undo(last) {
+  if (busy) return;
+  busy = true;
+  say(toast("Undoing…"));
+  const {problem, refused} = await send({task: last.key, what: "undo", actual: last.set});
+  busy = false;
+  if (!problem || refused) keep(null);
+  if (!problem) say(toast("Undone. The times are back as they were."));
+  else say(toast(problem.replace("Not saved.", "Not undone."), refused ? "" : "Try again", () => undo(last)));
 }
 
-function toast(text, label, act, stay) {
-  clearTimeout(bar);
-  let box = document.getElementById("toast");
-  if (!box) {
-    box = document.createElement("div");
-    box.id = "toast";
-    // Over the finish time, just below the job card: never over Done or the menu, and nothing moves.
-    document.getElementById("below").append(box);
+// A row of its own below the job card: it covers nothing, and Done does not move. It stays until the next Done or Dismiss.
+function toast(text, label, act) {
+  const box = document.createElement("div"), span = document.createElement("span"), x = document.createElement("button");
+  box.id = "toast";
+  span.textContent = text;
+  box.append(span);
+  if (label) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = label; b.onclick = act;
+    box.append(b);
   }
-  let say = document.getElementById("say");  // outside the part that is replaced, so it is read aloud
-  if (!say) {
-    say = document.createElement("p");
-    say.id = "say"; say.className = "sr"; say.setAttribute("role", "status");
-    document.body.append(say);
-  }
-  say.textContent = text;
-  const span = document.createElement("span"), b = document.createElement("button");
-  span.textContent = text; b.type = "button"; b.textContent = label || "";
-  b.onclick = act;
-  box.replaceChildren(span, ...(label ? [b] : []));
-  box.hidden = false;
-  if (!stay) bar = setTimeout(() => { box.hidden = true; }, 8000);
+  x.type = "button"; x.className = "x"; x.title = "Dismiss"; x.setAttribute("aria-label", "Dismiss");
+  x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  x.onclick = () => {
+    if (!busy) keep(null);
+    box.remove();
+    document.querySelector("#job .go")?.focus({preventScroll: true});
+  };
+  box.append(x);
+  document.getElementById("below").replaceChildren(box);
+  return text;
+}
+function say(text) {  // read aloud without moving focus; outside the part that is replaced
+  document.getElementById("say").textContent = text;
 }
 
 function askTime() {
@@ -232,7 +259,11 @@ function askTime() {
 }
 
 if (document.getElementById("job")) {
+  const live = document.createElement("p");
+  live.id = "say"; live.className = "sr"; live.setAttribute("role", "status");
+  document.body.append(live);
   clockTick();
+  showLast();
   setInterval(clockTick, 15000);
   document.addEventListener("visibilitychange", async () => {  // back from another app: another phone may have moved on
     if (document.hidden || busy || dirty || document.querySelector("dialog")) return;
@@ -350,3 +381,16 @@ document.addEventListener("input", e => { if (e.target.id === "delivery_fee" && 
 document.addEventListener("focusout", e => { if (e.target.id === "delivery_fee") total(); });
 delivery();
 total();
+
+// The bottom menu grows with large text: four in a row, or two rows when a label no longer fits. Pages keep clear of its real height.
+const nav = document.querySelector(".nav");
+function fitMenu() {
+  nav.classList.remove("two");
+  const items = [...nav.querySelectorAll("a:not(.wide)")];
+  nav.classList.toggle("two", innerWidth < 900 && items.some(a => a.firstElementChild.nextElementSibling.offsetWidth > a.clientWidth - 4));
+  document.documentElement.style.setProperty("--bar", `${nav.offsetHeight}px`);
+}
+if (nav) {
+  const watch = new ResizeObserver(fitMenu);
+  for (const el of [nav, ...nav.querySelectorAll("a:not(.wide) span")]) watch.observe(el);
+}

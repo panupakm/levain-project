@@ -303,8 +303,8 @@ def bake_orders_page(app, con, args, form, err):
     want, have = O.ordered(con, cid), O.planned(con, cid)
     fit = "".join(f"<tr><td>{e(n)}<td>{want[s]}<td>{have[s]}<td>{have[s] - want[s]}" for s, n in STYLE_NAME.items() if want[s] or have[s])
     sale, total = sum(want.values()), sum(have.values())
-    table = (f'<table class="fit"><thead><tr><th>Loaf<th>Ordered<th>In the plan<th>Spare</thead><tbody>{fit}<tr><td><strong>Total</strong><td><strong>{sale}</strong>'
-             f"<td><strong>{total}</strong><td><strong>{total - sale}</strong></tbody></table>") if fit else ""
+    table = (f'<div class="scroll"><table class="fit"><thead><tr><th>Loaf<th>Ordered<th>In the plan<th>Spare</thead><tbody>{fit}<tr><td><strong>Total</strong><td><strong>{sale}</strong>'
+             f"<td><strong>{total}</strong><td><strong>{total - sale}</strong></tbody></table></div>") if fit else ""
     sums = [O.money(con, o) for o in rows if o["status"] == "confirmed"]
     cash = (f'<p>Confirmed orders: loaves {sum(g for g, _, _ in sums):,} + delivery {sum(f or 0 for _, f, _ in sums):,} = '
             f'<strong>{sum(t for _, _, t in sums):,} THB</strong></p>') if sums else ""

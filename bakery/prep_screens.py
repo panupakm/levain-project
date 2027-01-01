@@ -1,4 +1,5 @@
 """Screens for the preparation sheet and the recipes."""
+import json
 from urllib.parse import urlencode
 
 from . import db, prep as P, quality as Q, records as R, schedule as S
@@ -57,7 +58,7 @@ def job_card(x, steps_in, now, day):
         by = f'Starts at <strong>{x["mark"]}{start}</strong>, in {mins(wait)}'
     else:
         by = f'Finish by <strong>{x["mark"]}{end}</strong>'
-    return (f'<section class="hero" id="job" aria-label="Do now" data-key="{x["key"]}" data-name="{e(x["text"])}" data-short="Container {x["batch"]}: {e(x["action"])}" '
+    return (f'<section class="hero" id="job" aria-label="Do now" data-key="{x["key"]}" data-name="{e(x["text"])}" data-short="{e(x["action"])}, container {x["batch"]}" '
             f'data-start="{x["start"]}" data-end="{x["end"]}" data-mark="{x["mark"]}">'
             f'<div class="top">{badge(x["batch"])}<span>Container {x["batch"]}, {e(STYLE_NAME[x["style"]])}</span>'
             f'<span class="of">Step {x["step"]} of {steps_in}</span></div>'
@@ -115,8 +116,12 @@ def now_view(con, c, t):
     off = (f'<small id="off"{" hidden" if late else ""}>{off}</small>'
            f'<small id="ifnow"{"" if late else " hidden"}>If you finish this step now</small>')
     data = f' data-from="{max(first, now)}" data-plan="{s["finish"]}" data-ifnow="{" ".join(map(str, ifnow))}"' if todo else ""
-    body = (f'{card}<div id="below"><p class="finish"{data}><span>Last dough in the fridge{off}</span>'
-            f'<strong>{S.clock(end)}</strong></p></div>'
+    # app.js puts the Undo row into #below. It may offer only the last finished step of a container.
+    last = {} if R.is_past(c) else {x["batch"]: x for x in sorted(rows, key=lambda x: x["step"]) if x["done"]}
+    saved = P.saved_tasks(con, c)
+    can = e(json.dumps({x["key"]: saved[x["key"]] for x in last.values()}))
+    body = (f'{card}<div id="below" data-undo="{can}"></div><p class="finish"{data}><span>Last dough in the fridge{off}</span>'
+            f'<strong>{S.clock(end)}</strong></p>'
             f'<p class="flag" id="too-late"{"" if end > S.LATEST else " hidden"}>This finishes after 02:30.</p>')
     skipped = sum(not r["done"] and r["start"] is None for r in rows)
     if skipped:

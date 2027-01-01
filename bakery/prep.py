@@ -288,6 +288,9 @@ def undo_step(con, cyc, key, stamp):
     _open(cyc)
     if not stamp or saved_tasks(con, cyc).get(key) != stamp:
         raise BookError("This step was changed on another screen, so nothing was undone. Check it under All steps.")
+    batch, step = next((k for k in _plan_and_done(con, cyc)[1] if step_key(*k) == key), (0, 0))
+    if any(b == batch and n > step for b, n in _plan_and_done(con, cyc)[1]):
+        raise BookError("A later step of this container is already finished, so nothing was undone. Check it under All steps.")
     con.execute("DELETE FROM prep_task WHERE bake_cycle_id=? AND task=?", (cyc["id"], key))
 
 

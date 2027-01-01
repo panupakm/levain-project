@@ -41,7 +41,8 @@ If a page has typed text, it shows a Refresh button instead of reloading. Change
 1. The Dough day has three tabs. **Now** shows one job with one **Done** button, the next three jobs, the whole night and the
    tasks to do alongside. **Weigh** has the weights. **All steps** has every step for each container.
 2. Press **Done** when the job is finished. The time is recorded, and the container's next steps move: next start = real
-   finish + the planned wait. **Undo** shows for 8 seconds and puts back exactly what was there.
+   finish + the planned wait. **Undo** stays below the job until the next **Done** or until you
+   dismiss it, and puts back exactly what was there.
 3. Finished earlier? Use **Finished at another time** on Now, or type the time under **Finished** in All steps, such as 1905.
    Clear it there to undo an older step. While a job is late, the finish time is shown as if you finished it now. If two containers fall due together, the one due first goes first.
 4. "Not saved" keeps the job on screen and shows when you pressed Done. If another phone already finished the step, the first

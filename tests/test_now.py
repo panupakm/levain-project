@@ -56,6 +56,15 @@ class Now(WebBase):
         self.assertEqual(self.tasks(), before)
         self.assertEqual(before[0]["b1-step1"][11:16], "18:12")
 
+    def test_undo_is_refused_after_a_later_step(self):
+        self.clock("2027-01-15T20:06:00")
+        self.press("b1-step1", "done")
+        stamp = self.tasks()[0]["b1-step1"]
+        self.press("b1-step2", "done")
+        code, html = self.press("b1-step1", "undo", stamp)
+        self.assertEqual(code, 400)
+        self.assertIn("later step", html)
+
     def test_undo_never_removes_someone_elses_time(self):
         self.press("b1-step1")
         stamp = self.tasks()[0]["b1-step1"]

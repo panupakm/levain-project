@@ -45,12 +45,14 @@ class Layout(test_now.Now):
         self.chrome = pw.chromium.connect_over_cdp("http://127.0.0.1:" + port.read_text().split()[0])
         self.base = f"http://127.0.0.1:{self.srv.server_port}"
 
-    def open(self, w, h, when):
+    def open(self, w, h, when, text=1):
         self.clock(when)
         page = self.chrome.new_page(viewport={"width": w, "height": h})
         page.set_default_timeout(8000)
         start = datetime.datetime.fromisoformat(when + "+07:00").timestamp() * 1000
         page.add_init_script(f"const real = Date.now, t0 = real(); window.skip = 0; Date.now = () => {start} + real() - t0 + window.skip")
+        if text != 1:  # the browser's own text size setting
+            page.add_init_script(f"new MutationObserver((_, o) => {{ if (document.documentElement) {{ document.documentElement.style.fontSize = '{16 * text}px'; o.disconnect() }} }}).observe(document, {{childList: true}})")
         page.goto(self.base + URL)
         page.evaluate("document.fonts.ready.then(() => 1)")
         return page
@@ -84,17 +86,103 @@ class Layout(test_now.Now):
                 self.assertLessEqual(done[3], nav[1])
                 self.assertEqual(nav[3], 664)
                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), w)
+            before = page.evaluate("memo?.key")
             page.click("#job .go")
-            page.wait_for_selector("#toast:not([hidden]) button")
+            page.wait_for_function("t => memo && memo.key !== t && !busy && document.querySelector('#toast .x')", arg=before)
             self.late(page)
             card, bar, done = (self.box(page, q) for q in ("#job", "#toast", "#job .go"))
             with self.subTest(w=w, n=n, after=page.inner_text("#job h2"), card=card, bar=bar):
                 self.assertTrue(self.apart(bar, card))
                 self.assertTrue(self.apart(bar, nav))
+                self.assertTrue(self.apart(bar, self.box(page, ".finish")))
+                self.assertEqual(page.locator("#toast").count(), 1)
+                if n < 22:
+                    undo, x = (self.box(page, q) for q in ("#toast button:not(.x)", "#toast .x"))
+                    self.assertGreaterEqual(x[0] - undo[2], 8)
+                    self.assertTrue(all(b[2] - b[0] >= 48 and b[3] - b[1] >= 48 for b in (undo, x)))
                 self.assertLessEqual(done[3], nav[1])
                 self.assertLessEqual(bar[3], nav[1])  # Undo can be seen without scrolling
             page.evaluate("() => { window.skip += 1000 }")  # past the double-tap guard
         page.close()
+
+    def test_undo_stays_until_dismissed(self):
+        page = self.open(390, 664, "2027-01-15T20:06:00")
+        name = page.inner_text("#job h2")
+        page.click("#job .go")
+        page.wait_for_selector("#toast")
+        text, done = page.inner_text("#toast span"), self.box(page, "#job .go")
+        self.assertRegex(text, rf"^{name}, container \d, saved 20:06$")
+        self.assertEqual(page.inner_text("#say"), text)
+        page.wait_for_timeout(10500)
+        self.assertEqual(page.inner_text("#toast span"), text)
+        page.goto(self.base + URL + "/weigh")
+        page.goto(self.base + URL)  # still there after looking at the weights
+        self.assertEqual(page.inner_text("#toast span"), text)
+        top = self.box(page, ".finish")[1]
+        page.click("#toast .x")
+        self.assertEqual(page.locator("#toast").count(), 0)
+        self.assertEqual(self.box(page, "#job .go"), done)
+        self.assertLess(self.box(page, ".finish")[1], top)
+        page.reload()
+        self.assertEqual(page.locator("#toast").count(), 0)
+
+    def test_undo_works_late_and_goes_when_another_phone_moved_on(self):
+        page = self.open(390, 664, "2027-01-15T20:06:00")
+        name = page.inner_text("#job h2")
+        page.click("#job .go")
+        page.wait_for_selector("#toast")
+        page.evaluate("() => { window.skip += 20 * 60000 }")
+        page.click("#toast button:not(.x)")
+        page.wait_for_function("document.querySelector('#toast span').textContent.startsWith('Undone')")
+        self.assertEqual(page.inner_text("#job h2"), name)
+        page.evaluate("() => { window.skip += 1000 }")
+        page.click("#job .go")
+        page.wait_for_function("document.querySelector('#toast span').textContent.includes('saved')")
+        key = page.evaluate("JSON.parse(Object.values(sessionStorage)[0]).key")
+        self.req(URL, {"task": key, "what": "actual", "actual": "2001"})
+        page.reload()
+        self.assertEqual(page.locator("#toast").count(), 0)
+
+    def test_open_menu_item_is_heavier_and_moves_nothing(self):
+        page = self.open(390, 664, "2027-01-15T20:06:00")
+        where = []
+        for path in ("/", "/orders", "/history/country", "/more"):
+            page.goto(self.base + path)
+            on = page.evaluate("""() => { const a = document.querySelector(".nav a[aria-current]"), b = document.querySelector(".nav a:not([aria-current])");
+              return [a, b].map(x => [getComputedStyle(x).fontWeight, getComputedStyle(x.querySelector("svg")).strokeWidth]) }""")
+            self.assertEqual(on, [["700", "3px"], ["600", "2px"]])
+            where.append(page.evaluate("[...document.querySelectorAll('.nav a:not(.wide)')].map(a => a.getBoundingClientRect().left)"))
+        self.assertTrue(all(w == where[0] for w in where), where)
+
+    def test_double_size_text(self):
+        for w in (340, 390):
+            page = self.open(w, 664, "2027-01-15T20:06:00", 2)
+            self.late(page)
+            page.click("#job .go")
+            page.wait_for_selector("#toast")
+            for path in (URL, URL + "/weigh", URL + "/steps", "/", "/cycle/1", "/cycle/1/prep/bake", "/orders", "/orders/new", "/durations", "/more"):
+                page.goto(self.base + path)
+                page.evaluate("document.fonts.ready.then(() => new Promise(requestAnimationFrame))")
+                with self.subTest(w=w, path=path):
+                    nav = self.box(page, ".nav")
+                    self.assertGreater(nav[3] - nav[1], 64)
+                    labels = page.evaluate("""() => [...document.querySelectorAll(".nav a:not(.wide)")].map(a => {
+                      const s = a.querySelector("span"), r = s.getBoundingClientRect(), b = a.getBoundingClientRect();
+                      return r.left >= b.left && r.right <= b.right && r.top >= b.top && r.bottom <= Math.min(b.bottom, innerHeight) && s.scrollWidth <= s.offsetWidth })""")
+                    self.assertEqual(labels, [True] * 4)
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), w)
+                    if path == "/durations":
+                        page.evaluate("scrollTo(0, 500)")
+                        save = self.box(page, ".save")
+                        self.assertLessEqual(abs(save[3] - nav[1]), 1)  # the Save bar sits right on top of the menu
+                        page.evaluate("scrollTo(0, 0)")
+                    if path == URL:
+                        page.evaluate("document.querySelector('#job .go').scrollIntoView({block: 'nearest'})")
+                        self.assertLessEqual(self.box(page, "#job .go")[3], nav[1])
+                        self.assertTrue(self.apart(self.box(page, "#toast"), self.box(page, ".finish")))
+                    page.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
+                    self.assertTrue(self.apart(self.box(page, "main > :nth-last-child(1 of :not([hidden]))"), nav))
+            page.close()
 
     def test_finish_time_keeps_up_while_the_page_stays_open(self):
         page = self.open(390, 664, "2027-01-15T18:10:00")

@@ -57,9 +57,13 @@ def people(con, rows, href):
     """A searchable list. href(customer) gives the address each name opens."""
     if not rows:
         return '<p class="dim">No customers yet.</p>'
-    items = "".join(f'<li data-text="{e(c["name"] + " " + about(con, c))}"><a href="{href(c)}">{e(c["name"])}<small>{e(about(con, c)) or "No phone number"}</small></a>'
+    found = {c["id"]: [c["name"]] for c in rows}  # one value per line, so a search never runs from one into the next
+    for k in con.execute("SELECT customer_id, value FROM customer_contact"):
+        if k["customer_id"] in found:
+            found[k["customer_id"]].append(k["value"])
+    items = "".join(f'<li data-text="{e(chr(10).join(found[c["id"]]))}"><a href="{href(c)}">{e(c["name"])}<small>{e(about(con, c)) or "No phone number"}</small></a>'
                     for c in rows)
-    return ('<div class="field"><label for="find">Search by name or phone</label><input id="find" type="search" data-find autocomplete="off"></div>'
+    return ('<div class="field"><label for="find">Search by name, phone, LINE or Facebook name</label><input id="find" type="search" data-find autocomplete="off"></div>'
             f'<ul class="people">{items}</ul><p id="none" class="dim" hidden>No one matches.</p>')
 
 

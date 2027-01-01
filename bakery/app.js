@@ -138,14 +138,22 @@ function showPicked(picker, real) {
   }));
 }
 
-// Customer search: hides the names that do not match.
-document.addEventListener("input", e => {
-  if (!("find" in e.target.dataset)) return;
-  const squash = s => s.toLowerCase().replace(/[\s-]/g, ""), want = squash(e.target.value);
+// Customer search: hides the people that do not match. Each line of data-text is a name, phone, LINE or Facebook name.
+function search(box) {
+  const squash = s => s.normalize("NFKC").toLowerCase().replace(/[\s().-]/g, "");
+  const want = squash(box.value), words = box.value.trim().split(/\s+/).map(squash).filter(Boolean);
+  const number = /^\+?\d+$/.test(want), local = want.replace(/^(\+|00)?660?/, "0");  // +66 81 is 081
   let n = 0;
-  for (const li of document.querySelectorAll(".people li")) { li.hidden = !squash(li.dataset.text).includes(want); if (!li.hidden) n++; }
+  for (const li of document.querySelectorAll(".people li")) {
+    const values = li.dataset.text.split("\n").map(squash), has = w => values.some(v => v.includes(w));
+    li.hidden = !(has(want) || (number ? values.some(v => v.startsWith(local)) : words.every(has)));
+    if (!li.hidden) n++;
+  }
   document.getElementById("none").hidden = n > 0;
-});
+}
+document.addEventListener("input", e => { if ("find" in e.target.dataset) search(e.target); });
+// Going back to the list keeps the typed words, so the list must match them again.
+addEventListener("pageshow", () => { const box = document.querySelector("[data-find]"); if (box && box.value) search(box); });
 // The address is only needed when the order is not picked up; tracking only for a bike or carrier.
 function delivery() {
   const how = document.querySelector("[name=delivery_type]:checked")?.value;

@@ -75,6 +75,7 @@ If a page has typed text, it shows a Refresh button instead of reloading. Change
 5. From Thursday 18:00 orders no longer change the plan. An order is then accepted only if the plan has spare loaves of that type.
 6. One person, one record: a phone number can belong to one customer only. The same name, LINE name or Facebook name asks first.
    Two records of one person are joined with **Combine with another record** on the customer page.
+   Search on **Customers**, **Add order** and **Combine** finds people by name, phone, LINE name or Facebook name.
 7. The bake's **Orders** page lists orders by delivery type and can be printed.
 8. **Orders > Prices and fees** holds the price of one loaf and the delivery fee rule, in whole THB: 1 to 2 loaves 50, each
    further loaf +15, counted over all loaf types. Pick up is free; every other delivery type uses the rule. A fee can be changed on

@@ -311,6 +311,13 @@ class Upgrade(unittest.TestCase):
 
 
 class Screens(WebBase):
+    def test_search_covers_name_phone_line_and_facebook(self):
+        self.req("/customers/new", {"name": "Ploy", "phone": "081 234 5678", "line": "ploy.s", "facebook": "P Sukjai"})
+        for path in ("/customers", "/orders/new"):
+            html = self.req(path)[1]
+            self.assertIn("Search by name, phone, LINE or Facebook name", html)
+            self.assertIn('data-text="Ploy\n0812345678\nploy.s\nP Sukjai"', html)
+
     def test_prices_and_fees_on_screen(self):
         self.req("/orders/new", {"name": "Ann", "phone": "0811111111"})
         order = {"channel": "line", "delivery_date": "2099-01-03", "delivery_type": "flash", "address": "x", "q_country": "5", "token": "a"}

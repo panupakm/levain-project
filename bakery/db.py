@@ -79,6 +79,55 @@ CREATE TABLE stage_duration (
 );
 """
 
+# Version 2: recipes and the preparation sheet.
+SCHEMA_2 = """
+CREATE TABLE recipe_item (
+  id INTEGER PRIMARY KEY,
+  style TEXT NOT NULL REFERENCES style(code),
+  sort INTEGER NOT NULL,
+  ingredient TEXT NOT NULL,
+  day TEXT NOT NULL CHECK (day IN ('prep','dough','bake')),
+  grams_per_loaf REAL CHECK (grams_per_loaf > 0),   -- NULL = not known yet
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1))
+);
+-- Ingredient, loaves and guide are copied in, so a later recipe change cannot rewrite what was weighed.
+CREATE TABLE prep_weight (
+  bake_cycle_id INTEGER NOT NULL REFERENCES bake_cycle(id),
+  batch_no INTEGER NOT NULL,
+  recipe_item_id INTEGER NOT NULL REFERENCES recipe_item(id),
+  style TEXT NOT NULL REFERENCES style(code),
+  loaves INTEGER NOT NULL,
+  ingredient TEXT NOT NULL,
+  day TEXT NOT NULL,
+  guide_g REAL, actual_g REAL,
+  done INTEGER NOT NULL CHECK (done IN (0,1)),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (bake_cycle_id, batch_no, recipe_item_id)
+);
+CREATE TABLE prep_task (
+  bake_cycle_id INTEGER NOT NULL REFERENCES bake_cycle(id),
+  task TEXT NOT NULL, done_at TEXT NOT NULL,
+  PRIMARY KEY (bake_cycle_id, task)
+);
+"""
+VERSION = 2
+
+
+def seed_recipes():
+    """Requirements section 4, rule 7. None = the requirements give no weight."""
+    extras = {"country": [], "cranberry": [("Cranberries", None)],
+              "multigrain": [("Nuts (walnut, pecan)", 30.0), ("Seeds", None)],
+              "cheese": [("Mixed cheese", None), ("Italian herbs", None)]}
+    flour = {"country": (445.4, .725), "cranberry": (425.1, .725), "multigrain": (421.1, .743), "cheese": (421.1, .743)}
+    for style, (f, hydration) in flour.items():
+        water = f * hydration
+        rows = [("Bread flour", f * .88, "prep"), ("Whole wheat flour", f * .12, "prep"), ("Salt", f * .02, "prep"),
+                *[(name, g, "prep") for name, g in extras[style]],
+                ("Stiff starter", f * .11, "dough"), ("Water, first part", water * .93, "dough"),
+                ("Water, held back", water * .07, "dough")]
+        for sort, (name, g, day) in enumerate(rows):
+            yield style, sort, name, day, None if g is None else round(g, 1)
+
 
 def check_book(path):
     """Raise unless path is a healthy book made by this app. Never writes."""
@@ -86,6 +135,7 @@ def check_book(path):
         con = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
         try:
             app_id = con.execute("PRAGMA application_id").fetchone()[0]
+            version = con.execute("PRAGMA user_version").fetchone()[0]
             healthy = con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         finally:
             con.close()
@@ -94,6 +144,8 @@ def check_book(path):
     if app_id != APP_ID:
         raise BookError(f"{path.name} was not created by this app (it may be the rc.5 book). "
                         "It has not been changed.")
+    if version > VERSION:
+        raise BookError(f"{path.name} was saved by a newer version of this app. It has not been changed.")
     if not healthy:
         raise BookError(f"{path.name} fails SQLite's integrity check.")
 
@@ -105,10 +157,41 @@ def connect(path):
     return con
 
 
+def migrate(path, keep_copy=True):
+    """Bring an older book up to date, all or nothing. A copy of the old book is kept first."""
+    con = connect(path)
+    try:
+        if con.execute("PRAGMA user_version").fetchone()[0] >= VERSION:
+            return
+        if keep_copy:
+            folder = path.parent / "backups"
+            folder.mkdir(exist_ok=True)
+            safe = sqlite3.connect(folder / f"before-upgrade-{now():%Y-%m-%d-%H%M%S}.db")
+            try:
+                con.backup(safe)
+            finally:
+                safe.close()
+        con.isolation_level = None
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            for statement in SCHEMA_2.split(";\n"):
+                con.execute(statement)
+            con.executemany("INSERT INTO recipe_item (style, sort, ingredient, day, grams_per_loaf) VALUES (?,?,?,?,?)",
+                            list(seed_recipes()))
+            con.execute(f"PRAGMA user_version = {VERSION}")
+            con.execute("COMMIT")
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
+    finally:
+        con.close()
+
+
 def init(path):
     from .schedule import DEFAULTS
     if path.exists():
         check_book(path)
+        migrate(path)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".new")
@@ -122,6 +205,7 @@ def init(path):
     con.execute(f"PRAGMA application_id = {APP_ID}")
     con.commit()
     con.close()
+    migrate(tmp, keep_copy=False)
     os.replace(tmp, path)
 
 
@@ -131,7 +215,8 @@ def counts(path):
     try:
         have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         names = [("orders", "order"), ("customers", "customer"), ("cycles", "bake_cycle"),
-                 ("bake records", "bake_record"), ("correction notes", "bake_note")]
+                 ("bake records", "bake_record"), ("correction notes", "bake_note"),
+                 ("ingredient weights", "prep_weight")]
         return {label: con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] if t in have else None
                 for label, t in names}
     finally:

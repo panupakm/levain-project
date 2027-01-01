@@ -22,7 +22,7 @@ def page(title, body):
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)}</title>
 <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
-<nav><a href="/">Cycles</a><a href="/history/country">History</a><a href="/durations">Durations</a><a href="/backup">Backup</a></nav>
+<nav><a href="/">Cycles</a><a href="/history/country">History</a><a href="/recipes/country">Recipes</a><a href="/durations">Durations</a><a href="/backup">Backup</a></nav>
 <main>{body}</main></html>"""
 
 
@@ -97,19 +97,23 @@ def cycle_page(app, con, args, form, err):
             planner += (f'<div class="row plan"><label for="s{n}">Container {n}</label><select id="s{n}" name="s{n}">{opts}</select>'
                         f'<input type="number" min="1" max="8" name="n{n}" aria-label="Loaves in container {n}" placeholder="Loaves" value="{e(loaves)}"></div>')
         planner += (f'<div class="row"><label for="m">Friday mix starts</label><input id="m" type="time" name="mix_start" required '
-                    f'value="{e(form.get("mix_start", c["mix_start"]))}"></div><p><button>Save plan</button></p></form>')
+                    f'value="{e(form.get("mix_start", c["mix_start"]))}"></div><p><button>Save and show preparation</button></p></form>')
     total = sum(b["loaves"] for b in plan.values())
     over = flag(f"{total} loaves planned. That is more than 24 to sell plus 2 for home.") if total > 26 else ""
+    links = (f'<p><a class="button" href="/cycle/{cid}/prep">Preparation sheet</a> '
+             f'<a class="button quiet" href="/cycle/{cid}/schedule">Friday schedule</a></p>') if plan else ""
+    log_part = f"<h2>Bake log</h2>{logs}"
+    plan_part = (f'<h2>Plan: {total} loaves</h2><p class="dim">Enter the style and loaves for each container, in mixing order. '
+                 f"One style per container, up to 8 loaves.</p>{over}{planner}")
     return page(dates(c), f"""<h1>{e(dates(c))}</h1>{flag(err)}
-<p><a class="button" href="/cycle/{cid}/schedule">Friday schedule</a></p><h2>Bake log</h2>{logs}
-<h2>Plan: {total} loaves</h2><p class="dim">One style per container, up to 8 loaves each, in mixing order.</p>{over}{planner}""")
+{links}{log_part + plan_part if plan else plan_part + log_part}""")
 
 
 def cycle_post(app, con, args, form):
     c = get_cycle(con, args[0])
     R.save_plan(con, c, form.get("mix_start", ""),
                 {n: (form.get(f"s{n}", ""), form.get(f"n{n}", "")) for n in range(1, 5)})
-    return f"/cycle/{c['id']}"
+    return f"/cycle/{c['id']}" + ("/prep" if R.batches(con, c["id"]) else "")
 
 
 # ---- R2 schedule ----
@@ -305,7 +309,7 @@ def count_table(columns):
 
 
 def backup_page(app, con, args, form, err):
-    files = app.backups.daily() + sorted(app.backups.dir.glob("before-restore-*.db"), reverse=True)
+    files = app.backups.daily() + sorted(app.backups.dir.glob("before-*.db"), reverse=True)
     rows = "".join(f'<div class="row"><span>{e(p.name)}</span><a href="/backup/restore/{quote(p.name)}">Restore…</a></div>' for p in files)
     return page("Backup", f"""<h1>Backup</h1>{flag(err)}
 <p>A copy is written after midnight for each day you use the app, and when you stop it. The last {KEEP} days are kept.</p>

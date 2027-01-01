@@ -78,3 +78,4 @@ class Backups:
         self._copy(src, self.book)
         if db.counts(src) != db.counts(self.book):
             raise BookError(f"Counts differ after the restore. The previous book is in {safety.name}.")
+        db.migrate(self.book, keep_copy=False)  # the copy may come from an older version

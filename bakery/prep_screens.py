@@ -1,0 +1,151 @@
+"""Screens for the preparation sheet and the recipes."""
+from . import prep as P, records as R
+from .db import STYLE_NAME
+from .screens import NotFound, dates, e, flag, get_cycle, need_style, page, style_tabs
+
+
+def task_row(x, past):
+    box = (f'<input type="checkbox" data-save="done" aria-label="{e(x["text"])}: done"'
+           f'{" checked" if x["done"] else ""}{" disabled" if past else ""}>')
+    return (f'<tr id="t-{x["key"]}" data-task="{x["key"]}"{" class=done" if x["done"] else ""}>'
+            f'<td colspan="2">{e(x["text"])}<td class="num">{e(x["when"])}<td class="tick"><label>{box}</label></tr>')
+
+
+def weight_row(r, g, past):
+    name = e(r["name"])
+    guide = f'{P.show(r["guide"])} g' if r["guide"] is not None else (
+        "–" if past else f'<a href="/recipes/{g["style"]}">Not set</a>')
+    note = ""
+    if r["moved"]:
+        old = f'{P.show(r["old_guide"])} g' if r["old_guide"] is not None else "not set"
+        note = f'<small class="tag">Weighed when the guide was {old}. Check it, then tick again.</small>'
+    elif r["actual"] is not None and r["guide"] is not None and r["actual"] != r["guide"]:
+        diff = round(r["actual"] - r["guide"], 1)
+        note = f'<small>{"+" if diff > 0 else "−"}{P.show(abs(diff))} g from guide</small>'
+    if past:
+        actual = f'{P.show(r["actual"])} g' if r["actual"] is not None else "–"
+    else:
+        actual = (f'<input type="text" inputmode="decimal" autocomplete="off" data-save="actual" '
+                  f'aria-label="{name}, actual grams, container {g["batch"]}" value="{P.show(r["actual"])}">')
+    box = (f'<input type="checkbox" data-save="done" aria-label="{name}, container {g["batch"]}: done"'
+           f'{" checked" if r["done"] else ""}{" disabled" if past else ""}>')
+    return (f'<tr id="w-{g["batch"]}-{r["item"]}" data-batch="{g["batch"]}" data-item="{r["item"]}"'
+            f'{" class=done" if r["done"] else ""}><td>{name}{note}<td class="num guide">{guide}'
+            f'<td class="num">{actual}<td class="tick"><label>{box}</label></tr>')
+
+
+def table(head, rows):
+    return f'<table class="sheet"><thead><tr>{head}</thead><tbody>{rows}</tbody></table>' if rows else ""
+
+
+def prep_page(app, con, args, form, err):
+    c = get_cycle(con, args[0])
+    cid, past = c["id"], R.is_past(c)
+    day = args[1] if len(args) > 1 else P.today_tab(c)
+    if day not in P.DAYS:
+        raise NotFound
+    if not R.batches(con, cid):
+        return page("Preparation", '<h1>Preparation</h1><p>Nothing is planned yet. '
+                    f'<a href="/cycle/{cid}">Enter the loaves for each container</a> first.</p>')
+    w, t = P.weights(con, c), P.tasks(con, c)
+    tabs = ""
+    for d, (done, total) in P.progress(w, t).items():
+        when = P.day_date(c, d)
+        count = f"{done}/{total} done" if total else "No record"
+        tabs += (f'<a href="/cycle/{cid}/prep/{d}"{" aria-current=page" if d == day else ""}>'
+                 f'<strong>{P.DAYS[d][0]}</strong><br>{when:%a} {when.day} {when:%b}<br><small>{count}</small></a>')
+    task_head = "<th colspan=2>What to do<th class='num when'>Time<th class=tick>Done"
+    body = table(task_head, "".join(task_row(x, past) for x in t[day]["before"]))
+    for g in w[day]["groups"]:
+        body += f'<section><h2>Container {g["batch"]}: {e(STYLE_NAME[g["style"]])}, {g["loaves"]} {"loaf" if g["loaves"] == 1 else "loaves"}</h2>'
+        body += table("<th>Weigh<th class=num>Guide<th class=num>Actual, g<th class=tick>Done",
+                      "".join(weight_row(r, g, past) for r in g["rows"])) + "</section>"
+    if t[day]["after"]:
+        body += "<h2>Then</h2>" + table(task_head, "".join(task_row(x, past) for x in t[day]["after"]))
+    left = "".join(f'<li>Container {r["batch_no"]}, {e(STYLE_NAME[r["style"]])}: {e(r["ingredient"])}, {P.show(r["actual_g"])} g</li>'
+                   for r in w[day]["left"])
+    if left:
+        body += f'<h2>Weighed, but no longer in the plan</h2><ul>{left}</ul>'
+    if past:
+        help_ = '<p class="dim">This bake is past, so the sheet is read-only. It shows only the weights that were recorded.</p>'
+    elif w[day]["groups"]:
+        help_ = '<p class="dim noprint">Tick a row if you used the guide weight. If not, type what you used. Each change saves by itself.</p>'
+    else:
+        help_ = '<p class="dim noprint">Each tick saves by itself.</p>'
+    unset = sum(r["guide"] is None for g in w[day]["groups"] for r in g["rows"])
+    warn = ""
+    if unset and not past:
+        warn = (f'<p class="flag noprint">{unset} {"ingredient has" if unset == 1 else "ingredients have"} no guide weight yet. '
+                'Tap “Not set” to add it to the recipe.</p>')
+    links = {"dough": f'<a href="/cycle/{cid}/schedule">Friday schedule by container</a>',
+             "bake": f'<a href="/cycle/{cid}">Bake log</a>'}.get(day, "")
+    return page("Preparation", f"""<h1>Preparation for {e(dates(c).split(" to ")[1])}</h1>{flag(err)}
+<div class="tabs days" id="days">{tabs}</div>{help_}{warn}
+<div id="sheet" data-url="/cycle/{cid}/prep/{day}">{body or "<p>Nothing was recorded for this day.</p>"}</div>
+<div class="noprint"><p><button data-print="1">Print this day</button> <button class="quiet" data-copy="txt">Copy as text</button></p>
+<textarea id="txt" readonly rows="5" aria-label="This day as plain text">{e(P.plain_text(c, day, w, t))}</textarea>
+<p class="links">{links} <a href="/recipes/country">Change recipes</a> <a href="/cycle/{cid}">Change the plan</a></p></div>""")
+
+
+def prep_post(app, con, args, form):
+    c = get_cycle(con, args[0])
+    if args[1] not in P.DAYS:
+        raise NotFound
+    tick = form.get("done") == "1"
+    if "task" in form:
+        P.set_task(con, c, form["task"], tick)
+    else:
+        try:
+            batch, item = int(form.get("batch", "")), int(form.get("item", ""))
+        except ValueError:
+            raise NotFound from None
+        P.set_weight(con, c, batch, item, form.get("what"), form.get("actual", ""), tick)
+    return f"/cycle/{c['id']}/prep/{args[1]}"
+
+
+# ---- recipes ----
+
+NEW_ROWS = 2
+
+
+def recipe_row(key, name, grams, day, removable, removed):
+    opts = "".join(f'<option value="{d}"{" selected" if d == day else ""}>{label} day</option>'
+                   for d, (label, _) in P.DAYS.items())
+    who = e(name) or "New ingredient"
+    gone = (f'<label><input type="checkbox" name="x_{key}"{" checked" if removed else ""}> Remove</label>' if removable else "")
+    return (f'<div class="row recipe"><input type="text" name="i_{key}" aria-label="Ingredient" placeholder="Add an ingredient" value="{e(name)}">'
+            f'<span><input type="text" inputmode="decimal" name="g_{key}" aria-label="{who}, grams per loaf" placeholder="Not set" value="{e(grams)}"> g</span>'
+            f'<select name="d_{key}" aria-label="{who}, day">{opts}</select>{gone}</div>')
+
+
+def recipe_page(app, con, args, form, err):
+    style = args[0]
+    need_style(style)
+    items, rows = P.recipe(con, style), ""
+    for it in items:
+        k = str(it["id"])
+        rows += recipe_row(k, form.get(f"i_{k}", it["ingredient"]), form.get(f"g_{k}", P.show(it["grams_per_loaf"])),
+                           form.get(f"d_{k}", it["day"]), True, f"x_{k}" in form)
+    for n in range(NEW_ROWS):
+        k = f"new{n}"
+        rows += recipe_row(k, form.get(f"i_{k}", ""), form.get(f"g_{k}", ""), form.get(f"d_{k}", "prep"), False, False)
+    total = sum(i["grams_per_loaf"] or 0 for i in items)
+    unset = sum(i["grams_per_loaf"] is None for i in items)
+    missing = f", not counting {unset} without a weight" if unset else ""
+    return page("Recipes", f"""<h1>Recipes: guide weight for one loaf</h1>{style_tabs("/recipes", style)}{flag(err)}
+<p>The preparation sheet multiplies these by the loaves in each container. One {e(STYLE_NAME[style])} adds up to <strong>{P.show(round(total, 1))} g</strong>{missing}.</p>
+<p class="dim">Changes apply to every cycle that is not past. Anything already weighed is kept and marked for you to check.</p>
+<form method="post" data-log="1">{rows}<div class="save"><button>Save recipe</button></div></form>""")
+
+
+def recipe_post(app, con, args, form):
+    style = args[0]
+    need_style(style)
+    rows = []
+    for k in (f[2:] for f in form if f.startswith("i_")):
+        if not k.isdigit() and not k.startswith("new"):
+            raise NotFound
+        rows.append((int(k) if k.isdigit() else None, form[f"i_{k}"], form.get(f"g_{k}", ""),
+                     form.get(f"d_{k}", ""), f"x_{k}" in form))
+    P.save_recipe(con, style, rows)
+    return f"/recipes/{style}"

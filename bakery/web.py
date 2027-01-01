@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from . import db, screens as V
+from . import db, prep_screens as W, screens as V
 from .db import BookError
 
 HERE = Path(__file__).parent
@@ -17,6 +17,9 @@ ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (r"/", V.home, V.home_post),
     (CYCLE, V.cycle_page, V.cycle_post),
     (CYCLE + "/schedule", V.schedule_page, None),
+    (CYCLE + "/prep", W.prep_page, None),
+    (CYCLE + "/prep/([a-z]+)", W.prep_page, W.prep_post),
+    (f"/recipes/{STYLE}", W.recipe_page, W.recipe_post),
     (f"{CYCLE}/log/{STYLE}", V.log_page, V.log_post),
     (f"{CYCLE}/log/{STYLE}/correct/([a-z0-9_]+)", V.correct_page, V.correct_post),
     (f"/history/{STYLE}", V.history_page, None),

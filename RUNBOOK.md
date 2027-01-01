@@ -1,4 +1,4 @@
-# Runbook: bakery app, Slice A (R9 backup, R1 bake log, R2 Friday schedule)
+# Runbook: bakery app (backup, bake log, Friday schedule, preparation sheet)
 
 Needs Python 3.9 or newer. Nothing else to install, no internet.
 
@@ -13,11 +13,27 @@ Needs Python 3.9 or newer. Nothing else to install, no internet.
 The book is `data/bakery.db`. **This is a new, separate book.** The app refuses to open an rc.5 book and does not
 change it. Do not copy the rc.5 file here.
 
+## Preparation sheet
+
+1. Add a cycle, enter the style and loaves for each container, **Save and show preparation**.
+2. The sheet has three days: Preparation (Thursday), Dough (Friday), Bake (Saturday). It opens on the current one;
+   a new day starts at 06:00, because Friday's session runs past midnight.
+3. Tick a row if you used the guide weight, or type the weight you used. Each change saves by itself.
+4. Guide weight = grams per loaf on the **Recipes** page x loaves in that container. From 100 g it is rounded to 1 g,
+   below that to 0.1 g.
+5. If the plan or recipe changes after you weighed something, the row keeps your weight and asks for a new check.
+6. After the Sunday following the bake, the sheet is read-only.
+
+## Upgrading from 2.0.0-sliceA.1
+
+Stop the app and start it again. The first start saves `data/backups/before-upgrade-....db`, then adds the recipe and
+preparation tables. Cycles, plans and bake logs are kept. Version 2.0.0-sliceA.1 must not be used on the upgraded book.
+
 ## Backup
 
 One dated file per day used, in `data/backups/`, written after midnight or when the app stops, whichever comes
 first. If the machine loses power, the copy is written at the next start. The last 14 are kept. "Before-restore"
-copies are extra and are never deleted automatically.
+and "before-upgrade" copies are extra and are never deleted automatically.
 
 ## Restore: do this once in the rehearsal
 
@@ -42,6 +58,10 @@ By hand, if the app will not start:
 - The data model has one coil-fold column but country coils twice: step 4 is in `coil_fold_at`, step 5 in `fold2_at`.
 - `stage_duration` has extra `wait_*` rows. Values labelled "placeholder" were not in the requirements.
 - Fewer than four batches keep the same clock times per batch number.
+
+- Recipe weights come from requirements section 4, rule 7. Cranberries, seeds, mixed cheese and Italian herbs have no
+  weight there, so they start as "Not set". The 30 g nut allowance is taken as per loaf.
+- Flour, salt and inclusions are weighed on Thursday; starter and water on Friday. Each can be moved on Recipes.
 
 ## Tests
 

@@ -1,0 +1,196 @@
+"""Preparation sheet, recipes, and the upgrade of an existing book."""
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from bakery import db, prep as P, records as R
+from bakery.backup import Backups
+from tests.test_slice_a import FOUR, Web as WebBase, at
+
+
+class Sheet(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "data" / "bakery.db"
+        db.init(self.path)
+        self.con = db.connect(self.path)
+        self.addCleanup(self.con.close)
+        clock = at("2027-01-14T10:00:00")
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.c = R.cycle(self.con, R.add_cycle(self.con, "2027-01-16"))
+        self.plan({1: ("country", "8"), 2: ("multigrain", "3")})
+
+    def plan(self, slots):
+        R.save_plan(self.con, self.c, "18:00", slots)
+
+    def rows(self, day="prep", group=0):
+        return {r["name"]: r for r in P.weights(self.con, self.c)[day]["groups"][group]["rows"]}
+
+    def put(self, name, what, actual="", tick=True, day="prep"):
+        P.set_weight(self.con, self.c, 1, self.rows(day)[name]["item"], what, actual, tick)
+
+    def test_recipes_match_the_base_formula(self):
+        for style, flour, water in (("country", 445.4, .725), ("cranberry", 425.1, .725),
+                                    ("multigrain", 421.1, .743), ("cheese", 421.1, .743)):
+            g = {r["ingredient"]: r["grams_per_loaf"] for r in P.recipe(self.con, style)}
+            self.assertAlmostEqual(g["Bread flour"] + g["Whole wheat flour"], flour, 1)
+            self.assertAlmostEqual(g["Water, first part"] + g["Water, held back"], flour * water, delta=.11)
+            self.assertAlmostEqual(g["Salt"], flour * .02, delta=.05)
+            self.assertAlmostEqual(g["Stiff starter"], flour * .11, delta=.05)
+
+    def test_guide_is_weighed_to_the_count(self):
+        self.assertEqual(self.rows()["Bread flour"]["guide"], 3136)       # 392.0 x 8
+        self.assertEqual(self.rows(group=1)["Bread flour"]["guide"], 1112)  # 370.6 x 3
+        self.assertEqual(self.rows(group=1)["Nuts (walnut, pecan)"]["guide"], 90)
+        self.assertIsNone(self.rows(group=1)["Seeds"]["guide"])
+
+    def test_tick_uses_guide_and_typing_ticks(self):
+        self.put("Bread flour", "done")
+        r = self.rows()["Bread flour"]
+        self.assertEqual((r["actual"], r["done"]), (3136, True))
+        self.put("Bread flour", "done", "3,136", tick=False)
+        r = self.rows()["Bread flour"]
+        self.assertEqual((r["actual"], r["done"]), (None, False))
+        self.put("Bread flour", "actual", "3,140.5", tick=False)
+        r = self.rows()["Bread flour"]
+        self.assertEqual((r["actual"], r["done"]), (3140.5, True))
+        self.put("Bread flour", "done", "3140.5", tick=False)
+        self.assertEqual(self.rows()["Bread flour"]["actual"], 3140.5)
+        self.put("Bread flour", "actual", "")
+        self.assertFalse(self.rows()["Bread flour"]["done"])
+
+    def test_bad_weights_refused(self):
+        for bad in ("abc", "nan", "-5", "0", "49,5", "99999"):
+            with self.assertRaises(db.BookError, msg=bad):
+                self.put("Salt", "actual", bad)
+        seeds = self.rows(group=1)["Seeds"]["item"]
+        with self.assertRaises(db.BookError):
+            P.set_weight(self.con, self.c, 2, seeds, "done", "", True)
+        with self.assertRaises(db.BookError):  # ingredient of another style
+            P.set_weight(self.con, self.c, 1, seeds, "actual", "5", True)
+
+    def test_plan_change_asks_for_a_recheck(self):
+        self.put("Salt", "done")
+        self.plan({1: ("country", "6")})
+        r = self.rows()["Salt"]
+        self.assertEqual((r["moved"], r["done"], r["actual"], r["old_guide"]), (True, False, 71.2, 71.2))
+        self.plan({1: ("cheese", "6")})
+        self.assertEqual([x["ingredient"] for x in P.weights(self.con, self.c)["prep"]["left"]], ["Salt"])
+
+    def test_past_sheet_keeps_its_guide_and_is_read_only(self):
+        self.put("Salt", "actual", "70")
+        with at("2027-01-18T09:00:00"):
+            items = P.recipe(self.con, "country")
+            P.save_recipe(self.con, "country", [(i["id"], i["ingredient"], "99", i["day"], i["ingredient"] == "Salt") for i in items])
+            self.assertEqual({k: (r["guide"], r["actual"]) for k, r in self.rows().items()}, {"Salt": (71.2, 70)})
+            with self.assertRaises(db.BookError):
+                P.set_weight(self.con, self.c, 1, items[0]["id"], "done", "", True)
+            with self.assertRaises(db.BookError):
+                P.set_task(self.con, self.c, "oven", True)
+
+    def test_tasks_for_each_day(self):
+        t = P.tasks(self.con, self.c)
+        self.assertIn("531 g", t["dough"]["before"][1]["text"])  # 392 + 138.9
+        self.assertEqual(t["dough"]["after"][0]["when"], "18:00–18:30")
+        self.assertEqual(len(t["dough"]["after"]), 8)
+        self.assertNotIn("load2", [x["key"] for x in t["bake"]["before"]])
+        self.plan({n: (s, "7") for n, s in FOUR.items()})
+        self.assertIn("load 2: 14", P.tasks(self.con, self.c)["bake"]["before"][-1]["text"])
+        P.set_task(self.con, self.c, "load2", True)
+        self.assertEqual(P.progress(P.weights(self.con, self.c), P.tasks(self.con, self.c))["bake"], (1, 5))
+
+    def test_opens_on_the_right_day(self):
+        for when, day in (("2027-01-10T09:00:00", "prep"), ("2027-01-14T23:00:00", "prep"), ("2027-01-15T09:00:00", "dough"),
+                          ("2027-01-16T02:00:00", "dough"), ("2027-01-16T07:00:00", "bake"), ("2027-02-01T07:00:00", "bake")):
+            with at(when):
+                self.assertEqual(P.today_tab(self.c), day, when)
+
+
+class Upgrade(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "data" / "bakery.db"
+        with patch("bakery.db.migrate"):  # the book exactly as 2.0.0-sliceA.1 made it
+            db.init(self.path)
+        con = db.connect(self.path)
+        R.add_cycle(con, "2027-01-16")
+        con.commit()
+        con.close()
+
+    def version(self, path):
+        con = sqlite3.connect(path)
+        try:
+            return con.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            con.close()
+
+    def test_old_book_is_copied_then_upgraded_once(self):
+        db.init(self.path)
+        db.init(self.path)
+        copies = list((self.path.parent / "backups").glob("before-upgrade-*.db"))
+        self.assertEqual(len(copies), 1)
+        self.assertEqual((self.version(copies[0]), self.version(self.path)), (0, db.VERSION))
+        self.assertEqual(db.counts(self.path)["cycles"], 1)
+
+    def test_failed_upgrade_changes_nothing(self):
+        with patch("bakery.db.seed_recipes", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                db.init(self.path)
+        self.assertEqual(self.version(self.path), 0)
+        self.assertIsNone(db.counts(self.path)["ingredient weights"])
+        db.init(self.path)
+        self.assertEqual(self.version(self.path), db.VERSION)
+
+    def test_restoring_an_old_copy_upgrades_it(self):
+        b = Backups(self.path)
+        b.write("2027-01-16")
+        db.init(self.path)
+        b.restore("bakery-2027-01-16.db")
+        self.assertEqual(self.version(self.path), db.VERSION)
+        self.assertEqual(db.counts(self.path)["cycles"], 1)
+
+    def test_newer_book_is_refused(self):
+        con = sqlite3.connect(self.path)
+        con.execute(f"PRAGMA user_version = {db.VERSION + 1}")
+        con.close()
+        with self.assertRaises(db.BookError):
+            db.init(self.path)
+
+
+class Screens(WebBase):
+    def test_plan_leads_to_sheet_and_saves(self):
+        self.req("/", {"bake_date": "2099-01-03"})
+        self.assertNotIn("Preparation sheet", self.req("/cycle/1")[1])
+        self.assertIn("Nothing is planned", self.req("/cycle/1/prep")[1])
+        _, html = self.req("/cycle/1", {"mix_start": "18:00", "s1": "country", "n1": "8"})
+        self.assertIn("Container 1: Country loaf, 8 loaves", html)
+        self.assertIn("3,136 g", html)
+        code, html = self.req("/cycle/1/prep/prep", {"what": "actual", "batch": "1", "item": "1", "actual": "3150", "done": "0"})
+        self.assertEqual(code, 200)
+        self.assertIn("+14 g from guide", html)
+        self.assertIn("1/3 done", html)
+        self.assertEqual(self.req("/cycle/1/prep/prep", {"what": "actual", "batch": "1", "item": "1", "actual": "x"})[0], 400)
+        self.assertEqual(self.req("/cycle/1/prep/monday")[0], 404)
+        self.assertIn("1/13 done", self.req("/cycle/1/prep/dough", {"task": "levain_refresh", "done": "1"})[1])
+
+    def test_recipe_edit_add_remove(self):
+        page = {"i_7": "Bread flour", "g_7": "380", "d_7": "prep", "i_8": "Whole wheat flour", "g_8": "51", "d_8": "prep", "x_8": "on",
+                "i_new0": "งาดำ <b>", "g_new0": "12.5", "d_new0": "bake", "i_new1": "", "g_new1": "", "d_new1": "prep"}
+        code, html = self.req("/recipes/cranberry", page)
+        self.assertEqual(code, 200)
+        self.assertIn("งาดำ &lt;b&gt;", html)
+        self.assertNotIn("Whole wheat flour", html)
+        code, html = self.req("/recipes/cranberry", {**page, "g_7": "lots", "i_new0": ""})
+        self.assertEqual(code, 400)
+        self.assertEqual(self.req("/recipes/rye")[0], 404)
+
+
+del WebBase  # otherwise its own tests would run twice
+
+if __name__ == "__main__":
+    unittest.main()

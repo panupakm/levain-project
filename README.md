@@ -1,6 +1,7 @@
 # Sourdough shop
 
-Local web app for the bakery: backup and restore (R9), bake log (R1) and Friday schedule (R2).
+Local web app for the bakery: backup and restore (R9), bake log (R1), Friday schedule (R2),
+and a preparation sheet with recipes and actual weights.
 Python 3.9 or newer, standard library only.
 
     python3 app.py            # then open http://localhost:8020

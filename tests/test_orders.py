@@ -207,7 +207,7 @@ class Customers(unittest.TestCase):
 class Money(unittest.TestCase):
     """Prices and delivery fees."""
     setUp, form, save = Orders.setUp, Orders.form, Orders.save
-    PRICES = {"p_country": "250", "p_cranberry": "280", "p_multigrain": "280", "p_cheese": "300", "f_flash": "60"}
+    PRICES = {"p_country": "250", "p_cranberry": "280", "p_multigrain": "280", "p_cheese": "300", "base": "60", "covers": "2", "extra": "20"}
 
     def money(self, oid):
         return O.money(self.con, O.order(self.con, oid))
@@ -215,7 +215,7 @@ class Money(unittest.TestCase):
     def test_total_has_the_fee_as_its_own_line(self):
         self.assertEqual(self.money(self.save(country=2, cranberry=1, multigrain=1, cheese=1)), (1320, 0, 1320))
         oid = self.save(country=1, delivery_type="flash", address="x")
-        self.assertEqual(self.money(oid), (230, None, 230))
+        self.assertEqual(self.money(oid), (230, 50, 280))
         self.save(country=1, delivery_type="flash", address="x", delivery_fee="45", oid=oid)
         self.assertEqual(self.money(oid), (230, 45, 275))
         self.save(country=1, delivery_fee="45", oid=oid)  # now picked up
@@ -223,6 +223,18 @@ class Money(unittest.TestCase):
         for bad in ("-1", "4.5", "x"):
             with self.assertRaises(db.BookError):
                 self.save(country=1, delivery_type="flash", address="x", delivery_fee=bad)
+
+    def test_fee_follows_the_number_of_loaves(self):
+        for loaves, fee in ((1, 50), (2, 50), (3, 65), (4, 80), (7, 125)):
+            self.assertEqual(O.usual_fee(self.con, "flash", loaves), fee)
+        for how in O.DELIVERY:  # counted over all loaf types together
+            oid = self.save(country=2, cheese=1, delivery_type=how, address="x")
+            self.assertEqual(self.money(oid)[1], 0 if how == "pickup" else 65, how)
+        for key in ("base", "covers", "extra"):
+            with self.assertRaises(db.BookError):
+                O.save_prices(self.con, {**self.PRICES, key: ""})
+        with self.assertRaises(db.BookError):
+            O.save_prices(self.con, {**self.PRICES, "covers": "0"})
 
     def test_new_prices_leave_saved_orders_alone(self):
         oid = self.save(country=2)
@@ -258,7 +270,28 @@ class Upgrade(unittest.TestCase):
                 con.execute("INSERT INTO order_line VALUES (?,'cheese',2)", (i,))
             con.commit()
             db.init(path)
-            self.assertEqual([O.money(con, O.order(con, i)) for i in (1, 2)], [(600, 0, 600), (600, None, 600)])
+            self.assertEqual([O.money(con, O.order(con, i)) for i in (1, 2)], [(600, 0, 600), (600, 50, 650)])
+            con.close()
+
+    def test_version_8_fees_are_kept_or_filled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "data" / "bakery.db"
+            with patch("bakery.db.VERSION", 8):
+                db.init(path)
+            con = db.connect(path)
+            con.execute("INSERT INTO bake_cycle VALUES (1,'2027-01-16','18:00','x')")
+            con.execute("INSERT INTO customer VALUES (1,'Ann',NULL,NULL,'x')")
+            con.execute("INSERT INTO usual_fee VALUES ('flash',99)")
+            for i, fee in ((1, None), (2, 70), (3, 0)):
+                con.execute('INSERT INTO "order" VALUES (?,1,1,\'line\',\'2027-01-16\',\'flash\',\'home\',\'T1\',\'n\',\'confirmed\',?,\'c\',\'u\',?)', (i, str(i), fee))
+                con.execute("INSERT INTO order_line VALUES (?,'cheese',4,300)", (i,))
+            before = [tuple(r)[:13] for r in con.execute('SELECT * FROM "order"')]
+            con.commit()
+            db.init(path)
+            self.assertEqual([O.order(con, i)["delivery_fee"] for i in (1, 2, 3)], [80, 70, 0])
+            self.assertEqual([tuple(r)[:13] for r in con.execute('SELECT * FROM "order"')], before)
+            con.execute("UPDATE \"order\" SET delivery_type='grab'")
+            self.assertIn('REFERENCES "order"', con.execute("SELECT sql FROM sqlite_master WHERE name='order_line'").fetchone()[0])
             con.close()
 
     def test_version_6_book_keeps_its_plan(self):
@@ -282,8 +315,10 @@ class Screens(WebBase):
         self.req("/orders/new", {"name": "Ann", "phone": "0811111111"})
         order = {"channel": "line", "delivery_date": "2099-01-03", "delivery_type": "flash", "address": "x", "q_country": "5", "token": "a"}
         _, html = self.req("/customers/1/order", order)
-        self.assertIn("Fee not set", html)
-        self.assertIn("1 order has no delivery fee yet", html)
+        self.assertIn("Delivery 95<br><strong>1,245 THB</strong>", html)
+        _, html = self.req("/orders/1", {**order, "delivery_type": "lineman", "tracking": "LM-1"})
+        self.assertIn("Bike delivery (1)", html)
+        self.assertIn("Bike: LINE MAN, LM-1", html)
         _, html = self.req("/orders/1", {**order, "delivery_fee": "60"})
         self.assertIn("Delivery 60<br><strong>1,210 THB</strong>", html)
         self.assertIn("loaves 1,150 + delivery 60 = <strong>1,210 THB</strong>", html)

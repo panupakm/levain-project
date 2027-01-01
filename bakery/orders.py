@@ -8,8 +8,10 @@ from .db import BKK, BookError, STYLE_NAME
 
 CHANNELS = {"line": "LINE", "facebook": "FB Messenger", "direct": "Direct"}
 CONTACTS = {"phone": "Phone number", "line": "LINE name", "facebook": "Facebook name"}
-DELIVERY = {"pickup": "Pick up at home", "dropoff": "Delivery at location", "flash": "Flash", "jt": "J&T", "other": "Other carrier"}
-CARRIERS = ("flash", "jt", "other")
+DELIVERY = {"pickup": "Pick up at home", "dropoff": "Delivery at location",
+            "lalamove": "Bike: Lalamove", "grab": "Bike: Grab", "lineman": "Bike: LINE MAN", "flash": "Flash", "jt": "J&T", "other": "Other carrier"}
+BIKES, CARRIERS = ("lalamove", "grab", "lineman"), ("flash", "jt", "other")
+FEE_BOXES = {"covers": ("Loaves covered by the first fee", 1), "base": ("First fee, THB", 0), "extra": ("Each further loaf, THB", 0)}
 IDEAL_SALE, IDEAL_SELF, CONTAINERS, CONTAINER_MAX = 24, 2, 4, 8
 NO_ROOM = "This order does not fit"
 
@@ -336,10 +338,14 @@ def line_prices(con, oid):
     return {r["style"]: r["price"] for r in con.execute("SELECT * FROM order_line WHERE order_id=?", (oid,))}
 
 
-def usual_fees(con):
-    """{delivery type: THB, or None when not set}. Pick up is always free."""
-    saved = {r["delivery_type"]: r["fee"] for r in con.execute("SELECT * FROM usual_fee")}
-    return {k: 0 if k == "pickup" else saved.get(k) for k in DELIVERY}
+def fee_rule(con):
+    return dict(con.execute("SELECT base, covers, extra FROM fee_rule").fetchone())
+
+
+def usual_fee(con, how, loaves):
+    """THB for this many loaves. Pick up is free; every other delivery type uses the same rule."""
+    r = fee_rule(con)
+    return 0 if how == "pickup" else r["base"] + r["extra"] * max(0, loaves - r["covers"])
 
 
 def save_prices(con, form):
@@ -348,18 +354,17 @@ def save_prices(con, form):
         if price is None:
             raise BookError(f"{n}: enter the price of one loaf.")
         con.execute("UPDATE loaf_price SET price=? WHERE style=?", (price, s))
-    for k, n in DELIVERY.items():
-        if k != "pickup":
-            fee = R.parse("", form.get(f"f_{k}", ""), "int", 0, 100000, n)
-            con.execute("DELETE FROM usual_fee WHERE delivery_type=?", (k,))
-            if fee is not None:
-                con.execute("INSERT INTO usual_fee VALUES (?,?)", (k, fee))
+    for k, (n, lo) in FEE_BOXES.items():
+        value = R.parse("", form.get(k, ""), "int", lo, 100000, n)
+        if value is None:
+            raise BookError(f"{n}: enter a number.")
+        con.execute(f"UPDATE fee_rule SET {k}=?", (value,))
 
 
 def money(con, o):
-    """(loaves, delivery fee or None when not set, total so far) in THB."""
+    """(loaves, delivery fee, total) in THB."""
     goods = con.execute("SELECT COALESCE(SUM(qty * price), 0) FROM order_line WHERE order_id=?", (o["id"],)).fetchone()[0]
-    return goods, o["delivery_fee"], goods + (o["delivery_fee"] or 0)
+    return goods, o["delivery_fee"], goods + o["delivery_fee"]
 
 
 def loaves_text(items):
@@ -396,9 +401,9 @@ def read_order(con, cid, form, old=None):
     fee = 0
     if how != "pickup":
         fee = R.parse("", form.get("delivery_fee", ""), "int", 0, 100000, "Delivery fee")
-        fee = usual_fees(con)[how] if fee is None else fee
+        fee = usual_fee(con, how, sum(items.values())) if fee is None else fee
     return {"delivery_fee": fee, "channel": form["channel"], "delivery_date": str(day), "delivery_type": how, "address": address,
-            "tracking": (clean(form.get("tracking", "")) or None) if how in CARRIERS else None,
+            "tracking": (clean(form.get("tracking", "")) or None) if how in BIKES + CARRIERS else None,
             "notes": form.get("notes", "").strip() or None}, items
 
 

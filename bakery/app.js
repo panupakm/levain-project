@@ -146,32 +146,34 @@ document.addEventListener("input", e => {
   for (const li of document.querySelectorAll(".people li")) { li.hidden = !squash(li.dataset.text).includes(want); if (!li.hidden) n++; }
   document.getElementById("none").hidden = n > 0;
 });
-// The address is only needed when the order is not picked up; tracking only for a carrier.
+// The address is only needed when the order is not picked up; tracking only for a bike or carrier.
 function delivery() {
   const how = document.querySelector("[name=delivery_type]:checked")?.value;
-  for (const [id, show] of [["where", how && how !== "pickup"], ["fee", how && how !== "pickup"], ["track", ["flash", "jt", "other"].includes(how)]]) {
+  for (const [id, show] of [["where", how && how !== "pickup"], ["fee", how && how !== "pickup"], ["track", !["pickup", "dropoff", undefined].includes(how)]]) {
     const el = document.getElementById(id);
     if (el) el.hidden = !show;
   }
 }
-// The usual fee follows the delivery type until another fee is typed.
-let usual = "";
+// The fee follows the number of loaves until another fee is typed.
+let usual = null;
 function total(changed) {
-  const box = document.querySelector("[data-fees]"), out = document.getElementById("sum");
+  const box = document.querySelector("[data-rule]"), out = document.getElementById("sum");
   if (!box || !out) return;
-  const how = document.querySelector("[name=delivery_type]:checked")?.value, fees = JSON.parse(box.dataset.fees);
-  const now = String((how && fees[how]) ?? "");
-  if (how && how !== "pickup") {
-    if (box.value === "" || (changed && box.value === usual)) box.value = now;
-    usual = now;
+  const how = document.querySelector("[name=delivery_type]:checked")?.value, rule = JSON.parse(box.dataset.rule);
+  let goods = 0, loaves = 0;
+  for (const q of document.querySelectorAll("[data-price]")) {
+    const k = parseInt(q.value, 10) || 0;
+    loaves += k; goods += k * q.dataset.price;
   }
-  let goods = 0;
-  for (const q of document.querySelectorAll("[data-price]")) goods += (parseInt(q.value, 10) || 0) * q.dataset.price;
-  const fee = how === "pickup" ? 0 : box.value === "" ? null : Number(box.value), n = x => x.toLocaleString("en-US");
-  out.textContent = !goods ? "" : `Loaves ${n(goods)} + delivery ${fee === null ? "not set" : n(fee)} = ${n(goods + (fee || 0))} THB${fee === null ? " + fee" : ""}`;
+  const now = loaves ? String(rule.base + rule.extra * Math.max(0, loaves - rule.covers)) : "";
+  if (how && how !== "pickup" && (box.value === "" || (changed && box.value === usual))) box.value = now;
+  usual = now;
+  const n = x => x.toLocaleString("en-US"), fee = how && how !== "pickup" ? Number(box.value) : 0;
+  document.getElementById("usual").textContent = loaves ? `Usual fee for ${loaves} ${loaves === 1 ? "loaf" : "loaves"}: ${n(Number(now))} THB.` : "";
+  out.textContent = goods ? `Loaves ${n(goods)} + delivery ${n(fee)} = ${n(goods + fee)} THB` : "";
 }
 document.addEventListener("change", e => { if (e.target.name === "delivery_type") { delivery(); total(true); } });
-document.addEventListener("input", e => { if (e.target.name !== "delivery_type" && e.target.id !== "delivery_fee") total(); });
+document.addEventListener("input", e => { if ("price" in e.target.dataset) total(true); });
 document.addEventListener("input", e => { if (e.target.id === "delivery_fee" && e.target.value !== "") total(); });
 document.addEventListener("focusout", e => { if (e.target.id === "delivery_fee") total(); });
 delivery();

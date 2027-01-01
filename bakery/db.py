@@ -262,7 +262,38 @@ ALTER TABLE "order" ADD COLUMN delivery_fee INTEGER;
 UPDATE order_line SET price = (SELECT p.price FROM loaf_price p WHERE p.style = order_line.style);
 UPDATE "order" SET delivery_fee = 0 WHERE delivery_type = 'pickup';
 """
-VERSION = 8  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
+# Version 9: bike delivery, and one fee rule by number of loaves (owner, 2027-01-01) instead of a flat fee per delivery type.
+# An order that had no fee yet gets the rule's fee; a fee already saved is kept.
+SCHEMA_9 = """
+CREATE TABLE fee_rule (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  base INTEGER NOT NULL CHECK (base >= 0),       -- THB for the first loaves
+  covers INTEGER NOT NULL CHECK (covers > 0),    -- how many loaves the base pays for
+  extra INTEGER NOT NULL CHECK (extra >= 0)      -- THB for each loaf after those
+);
+INSERT INTO fee_rule VALUES (1, 50, 2, 15);
+CREATE TABLE order_new (
+  id INTEGER PRIMARY KEY,
+  customer_id INTEGER NOT NULL REFERENCES customer(id),
+  bake_cycle_id INTEGER NOT NULL REFERENCES bake_cycle(id),
+  channel TEXT NOT NULL CHECK (channel IN ('line','facebook','direct')),
+  delivery_date TEXT NOT NULL,
+  delivery_type TEXT NOT NULL CHECK (delivery_type IN ('pickup','dropoff','lalamove','grab','lineman','flash','jt','other')),
+  address TEXT,                                  -- a copy, so a later address change cannot rewrite it
+  tracking TEXT, notes TEXT,
+  status TEXT NOT NULL CHECK (status IN ('confirmed','waiting','cancelled')),
+  token TEXT NOT NULL UNIQUE,                    -- stops a double press saving twice
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  delivery_fee INTEGER NOT NULL CHECK (delivery_fee >= 0)
+);
+INSERT INTO order_new SELECT id, customer_id, bake_cycle_id, channel, delivery_date, delivery_type, address, tracking, notes, status,
+  token, created_at, updated_at, COALESCE(delivery_fee, 50 + 15 * MAX(0,
+    (SELECT COALESCE(SUM(l.qty), 0) FROM order_line l WHERE l.order_id = "order".id) - 2)) FROM "order";
+DROP TABLE "order";
+ALTER TABLE order_new RENAME TO "order";
+DROP TABLE usual_fee;
+"""
+VERSION = 9  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
 
 # The owner's weights, 2027-01-01. style: (items replaced by these, [(matches, name, grams per loaf)])
 OWNER_WEIGHTS = {
@@ -390,6 +421,12 @@ def migrate(path, keep_copy=True):
                 for statement in SCHEMA_8.split(";\n"):
                     if statement.strip():
                         con.execute(statement)
+            if had < 9 <= VERSION:
+                for statement in SCHEMA_9.split(";\n"):
+                    if statement.strip():
+                        con.execute(statement)
+                if con.execute("PRAGMA foreign_key_check").fetchone():
+                    raise BookError("The upgrade found records that do not match. The book has not been changed.")
             con.execute(f"PRAGMA user_version = {VERSION}")
             con.execute("COMMIT")
         except BaseException:

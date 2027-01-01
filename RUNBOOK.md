@@ -20,7 +20,8 @@ committed update. Keep the window open; Ctrl+C stops both. Never run two copies 
 
 ## Hot reload while editing the code
 
-`python3 start.py --dev`, then open http://localhost:8021. Every saved .py, .css or .js file in the app reloads the app and the
+`python3 start.py --dev`, then open the address it prints: http://localhost:8021,
+or the next free port if another program uses that one. Every saved .py, .css or .js file in the app reloads the app and the
 browser page. It uses its own book in `practice/`, so it can run beside the real app on port 8020.
 If a page has typed text, it shows a Refresh button instead of reloading. Changes to `start.py` itself need a manual restart.
 

@@ -3,9 +3,10 @@
 An update counts as finished when it is committed, so half-made edits never run against the book.
 
 Hot reload while editing: python3 start.py --dev
-Reloads the app and the browser on every saved file. Uses a practice book and port 8021."""
+Reloads the app and the browser on every saved file. Uses a practice book and the first free port from 8021."""
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -33,6 +34,17 @@ def mark(dev=False):
         return None  # unzipped copy without git: just runs the app
 
 
+def busy(port):
+    """Ask, rather than bind: macOS can let two programs bind the same port."""
+    for host in ("127.0.0.1", "::1"):
+        try:
+            with socket.create_connection((host, port), timeout=1):
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def stop(*_):
     raise KeyboardInterrupt
 
@@ -41,7 +53,8 @@ def main():
     args, env = sys.argv[1:], dict(os.environ)
     dev = "--dev" in args
     if dev:
-        args = ["--port", "8021", "--book", str(HERE / "practice" / "bakery.db")] + [a for a in args if a != "--dev"]
+        port = next((p for p in range(8021, 8041) if not busy(p)), 8021)
+        args = ["--port", str(port), "--book", str(HERE / "practice" / "bakery.db")] + [a for a in args if a != "--dev"]
         env["BAKERY_DEV"] = "1"
         print("Hot reload is on, with a practice book. Your real book is not used.", flush=True)
     for name in ("SIGTERM", "SIGHUP"):  # SIGHUP: the Terminal window was closed

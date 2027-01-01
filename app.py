@@ -1,5 +1,6 @@
 """Start the bakery app: python app.py   (phone access: python app.py --lan)"""
 import argparse
+import errno
 import signal
 import socket
 import sys
@@ -47,7 +48,13 @@ def main():
         sys.exit(str(x))
 
     app = App(book, backups)
-    server = make_server(app, "0.0.0.0" if a.lan else "127.0.0.1", a.port)
+    try:
+        server = make_server(app, "0.0.0.0" if a.lan else "127.0.0.1", a.port)
+    except OSError as x:
+        if x.errno != errno.EADDRINUSE:
+            raise
+        sys.exit(f"Port {a.port} is already in use. If this app is open in another window, use that one. "
+                 f"Otherwise add another port, for example: --port {a.port + 10}")
     done = threading.Event()
 
     def nightly():

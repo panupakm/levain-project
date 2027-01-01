@@ -1,7 +1,7 @@
 """Screens for the preparation sheet and the recipes."""
-from . import prep as P, records as R, schedule as S
+from . import prep as P, quality as Q, records as R, schedule as S
 from .db import STYLE_NAME
-from .screens import NotFound, dates, e, flag, get_cycle, need_style, page, style_tabs
+from .screens import NotFound, crumbs_for, dates, e, flag, get_cycle, need_style, page, style_tabs
 
 
 def task_row(x, past):
@@ -19,6 +19,8 @@ def step_row(x, past):
         small = f'<small>Plan {x["plan"]}, {"+" if x["late"] > 0 else "−"}{abs(x["late"])} min</small>'
     elif not x["done"] and not x["due"]:
         small = "<small>Not recorded</small>"
+    if "note" in x:
+        small = f'<small>{e(x["note"])}</small>' if x["note"] else ""
     at = x["at"] or "–" if past else (
         f'<input type="text" inputmode="numeric" autocomplete="off" data-save="actual" '
         f'aria-label="{e(x["text"])}, time finished" value="{x["at"]}">')
@@ -40,6 +42,47 @@ def next_up(s):
     return (f'<div id="next">{rows}<p>Last dough in the fridge at <strong>{S.clock(s["finish"])}</strong>{plan}.</p>{warn}</div>')
 
 
+def measures(con, c, key, fields, past):
+    """Values written down beside the steps. key "all" fills every container at once."""
+    states = [R.load(con, c, k) for k in ([key] if key != "all" else [f"b{b['batch_no']}" for b in R.batches(con, c["id"])])]
+    rows = ""
+    for f in fields:
+        vals = {R.show(f, s["current"][f]) for s in states}
+        v, mixed = (vals.pop(), "") if len(vals) == 1 else ("", "<small>Different in each container</small>")
+        name = "Problems or notes" if f == "issues" else R.label(f, states[0]["style"])
+        who = "" if key == "all" else f", container {key[1:]}"
+        if past:
+            cell = f'<span class="text">{e(v) or "–"}</span>'
+        elif f == "issues":
+            cell = f'<textarea rows="1" data-save="actual" aria-label="{name}{who}">\n{e(v)}</textarea>'
+        else:
+            cell = (f'<input type="text" inputmode="{"decimal" if R.FIELDS[f][1] == "real" else "numeric"}" autocomplete="off" '
+                    f'data-save="actual" aria-label="{name}{who}" value="{e(v)}">')
+        rows += f'<tr id="m-{key}-{f}" data-field="{f}" data-key="{key}"><td>{name}{mixed}<td>{cell}</tr>'
+    return f'<table class="sheet measure"><tbody>{rows}</tbody></table>'
+
+
+def bake_tables(con, c, rows, past):
+    last = rows[-1]
+    end = "" if past or not last["time"] else (
+        f'Last load out of the oven {"at" if last["done"] else "at about"} <strong>{last["time"]:%H:%M}</strong>.')
+    return (f'<div id="next">{f"<p>{end}</p>" if end else ""}</div>'
+            + table("<th>Step<th class=num>When<th class=num>Done at<th class=tick>Done", "".join(step_row(x, past) for x in rows), " steps")
+            + ('' if past else '<p class="dim noprint">Loads follow container order. ~ is an estimate. <a href="/durations">Change temperature, load size or times</a></p>')
+            + "<section><h2>Oven, for all containers</h2>"
+            + measures(con, c, "all", ("oven_top_c", "oven_bottom_c", "bake_minutes"), past) + "</section>")
+
+
+def day_tabs(con, c, day):
+    tabs = ""
+    for d, (done, total) in P.progress(P.weights(con, c), P.tasks(con, c)).items():
+        when = P.day_date(c, d)
+        count = f"{done}/{total} done" if total else "No record"
+        tabs += (f'<a href="/cycle/{c["id"]}/prep/{d}"{" aria-current=page" if d == day else ""}>'
+                 f'<strong>{P.DAYS[d][0]}</strong><br>{when:%a} {when.day} {when:%b}<br><small>{count}</small></a>')
+    return f'<div class="tabs days" id="days">{tabs}</div>'
+
+
 def step_tables(con, c, rows, past):
     body = '<h2 id="steps">Steps</h2>'
     if not past:
@@ -49,7 +92,8 @@ def step_tables(con, c, rows, past):
         mine = sorted((x for x in rows if x["batch"] == no), key=lambda x: x["step"])
         body += (f'<section><h3>Container {no}: {e(STYLE_NAME[mine[0]["style"]])}</h3>'
                  + table("<th>Step<th class=num>Start<th class=num>Finished<th class=tick>Done",
-                         "".join(step_row(x, past) for x in mine), " steps") + "</section>")
+                         "".join(step_row(x, past) for x in mine), " steps")
+                 + measures(con, c, f"b{no}", ("dough_temp_c", "room_temp_c", "issues"), past) + "</section>")
     if not past and any(x["due"].startswith("~") for x in rows):
         body += '<p class="dim">~ uses a placeholder duration. <a class="noprint" href="/durations">Change durations</a></p>'
     return body
@@ -90,15 +134,9 @@ def prep_page(app, con, args, form, err):
     if day not in P.DAYS:
         raise NotFound
     if not R.batches(con, cid):
-        return page("Preparation", '<h1>Preparation</h1><p>Nothing is planned yet. '
-                    f'<a href="/cycle/{cid}">Enter the loaves for each container</a> first.</p>')
+        return page("Preparation sheet", '<h1>Preparation sheet</h1><p>Nothing is planned yet. '
+                    f'<a href="/cycle/{cid}">Enter the loaves for each container</a> first.</p>', crumbs_for(c, "Preparation sheet"))
     w, t = P.weights(con, c), P.tasks(con, c)
-    tabs = ""
-    for d, (done, total) in P.progress(w, t).items():
-        when = P.day_date(c, d)
-        count = f"{done}/{total} done" if total else "No record"
-        tabs += (f'<a href="/cycle/{cid}/prep/{d}"{" aria-current=page" if d == day else ""}>'
-                 f'<strong>{P.DAYS[d][0]}</strong><br>{when:%a} {when.day} {when:%b}<br><small>{count}</small></a>')
     task_head = "<th colspan=2>What to do<th class='num when'>Time<th class=tick>Done"
     body = table(task_head, "".join(task_row(x, past) for x in t[day]["before"]))
     for g in w[day]["groups"]:
@@ -109,6 +147,8 @@ def prep_page(app, con, args, form, err):
                       "".join(weight_row(r, g, past) for r in g["rows"])) + "</section>"
     if day == "dough":
         body += step_tables(con, c, t[day]["after"], past)
+    elif day == "bake":
+        body += bake_tables(con, c, t[day]["after"], past)
     elif t[day]["after"]:
         body += "<h2>Then</h2>" + table(task_head, "".join(task_row(x, past) for x in t[day]["after"]))
     left = "".join(f'<li>Container {r["batch_no"]}, {e(STYLE_NAME[r["style"]])}: {e(r["ingredient"])}, {P.show(r["actual_g"])} g</li>'
@@ -121,20 +161,19 @@ def prep_page(app, con, args, form, err):
         help_ = '<p class="noprint"><a class="button quiet" href="#steps">Go to the steps</a></p>' if day == "dough" else ""
         help_ += '<p class="dim noprint">Tick a row if you used the guide weight. If not, type what you used. Each change saves by itself.</p>'
     else:
-        help_ = '<p class="dim noprint">Each tick saves by itself.</p>'
+        help_ = '<p class="dim noprint">Tick each step as you finish it. The next times are worked out from it, and each change saves by itself.</p>'
     unset = sum(r["guide"] is None for g in w[day]["groups"] for r in g["rows"])
     warn = ""
     if unset and not past:
         warn = (f'<p class="flag noprint">{unset} {"ingredient has" if unset == 1 else "ingredients have"} no guide weight yet. '
                 'Tap “Not set” to add it to the recipe.</p>')
-    links = {"dough": f'<a href="/cycle/{cid}/schedule">Original Friday plan</a>',
-             "bake": f'<a href="/cycle/{cid}">Bake log</a>'}.get(day, "")
-    return page("Preparation", f"""<h1>Preparation for {e(dates(c).split(" to ")[1])}</h1>{flag(err)}
-<div class="tabs days" id="days">{tabs}</div>{help_}{warn}
+    links = {"dough": f'<a href="/cycle/{cid}/schedule">Original Friday plan</a>'}.get(day, "")
+    return page("Preparation sheet", f"""<h1>Preparation for {e(dates(c).split(" to ")[1])}</h1>{flag(err)}
+{day_tabs(con, c, day)}{Q.sub_tabs(con, cid, "bake") if day == "bake" else ""}{help_}{warn}
 <div id="sheet" data-url="/cycle/{cid}/prep/{day}">{body or "<p>Nothing was recorded for this day.</p>"}</div>
 <div class="noprint"><p><button data-print="1">Print this day</button> <button class="quiet" data-copy="txt">Copy as text</button></p>
 <textarea id="txt" readonly rows="5" aria-label="This day as plain text">{e(P.plain_text(c, day, w, t))}</textarea>
-<p class="links">{links} <a href="/recipes/country">Change recipes</a> <a href="/cycle/{cid}">Change the plan</a></p></div>""")
+<p class="links">{links} <a href="/recipes/country">Change recipes</a> <a href="/cycle/{cid}">Change the plan</a></p></div>""", crumbs_for(c, "Preparation sheet"))
 
 
 def prep_post(app, con, args, form):
@@ -142,9 +181,15 @@ def prep_post(app, con, args, form):
     if args[1] not in P.DAYS:
         raise NotFound
     tick = form.get("done") == "1"
-    if "task" in form:
+    if "field" in form:
+        key = form.get("key", "")
+        for k in [f"b{b['batch_no']}" for b in R.batches(con, c["id"])] if key == "all" else [key]:
+            R.set_one(con, c, k, form["field"], form.get("actual", ""))
+    elif "task" in form:
         if "-step" in form["task"]:
             P.set_step(con, c, form["task"], form.get("what"), form.get("actual", ""), tick)
+        elif form["task"].startswith("bake"):
+            P.set_bake_step(con, c, form["task"], form.get("what"), form.get("actual", ""), tick)
         else:
             P.set_task(con, c, form["task"], tick)
     else:

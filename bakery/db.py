@@ -135,7 +135,68 @@ CREATE TABLE starter_weight (
 INSERT INTO starter_part VALUES (1, 'Bread flour', 2), (2, 'Water', 1), (3, 'Levain', 1);
 INSERT INTO starter_setting VALUES (1, 5);
 """
-VERSION = 5  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
+
+# Version 6: one bake record per container (it was one per style), Bake day settings, quality checks and photos.
+SCHEMA_6 = """
+CREATE TABLE bake_record_new (
+  id INTEGER PRIMARY KEY,
+  bake_cycle_id INTEGER NOT NULL REFERENCES bake_cycle(id),
+  style TEXT NOT NULL REFERENCES style(code),
+  batch_no INTEGER,                          -- NULL = the style is not in the plan
+  loaves_planned INTEGER, loaves_good INTEGER, loaves_reject INTEGER,
+  levain_refresh_at TEXT, levain_stiff_at TEXT,
+  mix1_at TEXT, mix2_at TEXT, fold1_at TEXT, fold2_at TEXT,
+  lamination_at TEXT, coil_fold_at TEXT, bulk_end_at TEXT,
+  preshape_at TEXT, shape_at TEXT, fridge_in_at TEXT, fridge_out_at TEXT,
+  room_temp_c REAL, dough_temp_c REAL, oven_top_c INTEGER, oven_bottom_c INTEGER,
+  bake_minutes INTEGER, loaf_weight_post_bake_g INTEGER,
+  crust_score INTEGER CHECK (crust_score BETWEEN 1 AND 5),
+  crumb_score INTEGER CHECK (crumb_score BETWEEN 1 AND 5),
+  overall_score INTEGER CHECK (overall_score BETWEEN 1 AND 5),
+  issues TEXT, feedback TEXT, photo_url TEXT,
+  recorded_at TEXT NOT NULL,
+  sold INTEGER, kept_home INTEGER,
+  UNIQUE (bake_cycle_id, batch_no)
+);
+INSERT INTO bake_record_new (id, bake_cycle_id, style, batch_no, loaves_planned, loaves_good, loaves_reject, levain_refresh_at, levain_stiff_at, mix1_at, mix2_at, fold1_at, fold2_at,
+  lamination_at, coil_fold_at, bulk_end_at, preshape_at, shape_at, fridge_in_at, fridge_out_at, room_temp_c, dough_temp_c,
+  oven_top_c, oven_bottom_c, bake_minutes, loaf_weight_post_bake_g, crust_score, crumb_score, overall_score, issues, feedback,
+  photo_url, recorded_at, sold, kept_home)
+  SELECT r.id, r.bake_cycle_id, r.style, r.batch_no, loaves_planned, loaves_good, loaves_reject, levain_refresh_at, levain_stiff_at, mix1_at, mix2_at, fold1_at, fold2_at,
+  lamination_at, coil_fold_at, bulk_end_at, preshape_at, shape_at, fridge_in_at, fridge_out_at, room_temp_c, dough_temp_c,
+  oven_top_c, oven_bottom_c, bake_minutes, loaf_weight_post_bake_g, crust_score, crumb_score, overall_score, issues, feedback,
+  photo_url, recorded_at, c.sold, c.kept_home
+  FROM bake_record r LEFT JOIN cycle_style_count c ON c.bake_cycle_id=r.bake_cycle_id AND c.style=r.style;
+DROP TABLE bake_record;
+DROP TABLE cycle_style_count;
+ALTER TABLE bake_record_new RENAME TO bake_record;
+CREATE TRIGGER bake_record_no_delete BEFORE DELETE ON bake_record
+  BEGIN SELECT RAISE(ABORT, 'bake records are never deleted'); END;
+CREATE TABLE bake_setting (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  preheat_minutes INTEGER NOT NULL, top_c INTEGER NOT NULL, bottom_c INTEGER NOT NULL,
+  load_loaves INTEGER NOT NULL CHECK (load_loaves > 0), load_minutes INTEGER NOT NULL
+);
+INSERT INTO bake_setting VALUES (1, 60, 260, 260, 7, 45);
+-- One row per loaf looked at. batch_no and style are copied in, so a later plan change cannot relabel it.
+CREATE TABLE quality_check (
+  id INTEGER PRIMARY KEY,
+  bake_cycle_id INTEGER NOT NULL REFERENCES bake_cycle(id),
+  batch_no INTEGER NOT NULL, style TEXT NOT NULL REFERENCES style(code),
+  weight_g INTEGER,
+  crust INTEGER CHECK (crust BETWEEN 1 AND 5),
+  crumb INTEGER CHECK (crumb BETWEEN 1 AND 5),
+  overall INTEGER CHECK (overall BETWEEN 1 AND 5),
+  notes TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE quality_photo (
+  id INTEGER PRIMARY KEY,
+  check_id INTEGER NOT NULL REFERENCES quality_check(id),
+  name TEXT NOT NULL UNIQUE,                 -- file in the photos folder beside the book
+  added_at TEXT NOT NULL
+);
+"""
+VERSION = 6  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
 
 # The owner's weights, 2027-01-01. style: (items replaced by these, [(matches, name, grams per loaf)])
 OWNER_WEIGHTS = {
@@ -231,6 +292,7 @@ def migrate(path, keep_copy=True):
             finally:
                 safe.close()
         con.isolation_level = None
+        con.execute("PRAGMA foreign_keys = OFF")  # version 6 rebuilds a table that notes point to
         con.execute("BEGIN IMMEDIATE")
         try:
             if had < 2:
@@ -245,8 +307,15 @@ def migrate(path, keep_copy=True):
             if had < 4:
                 con.execute("UPDATE recipe_item SET grams_per_loaf=17 WHERE style='multigrain' AND grams_per_loaf=27 "
                             "AND ingredient LIKE 'Flax%'")  # a weight the owner changed by hand is left alone
-            con.execute("UPDATE recipe_item SET day='dough' WHERE style='multigrain' AND day='prep' AND "
-                        "(ingredient LIKE '%walnut%' OR ingredient LIKE '%pecan%' OR ingredient LIKE '%sesame%')")
+            if had < 5:
+                con.execute("UPDATE recipe_item SET day='dough' WHERE style='multigrain' AND day='prep' AND "
+                            "(ingredient LIKE '%walnut%' OR ingredient LIKE '%pecan%' OR ingredient LIKE '%sesame%')")
+            if had < 6 <= VERSION:
+                for statement in SCHEMA_6.split(";\n"):
+                    if statement.strip():
+                        con.execute(statement)
+                if con.execute("PRAGMA foreign_key_check").fetchone():
+                    raise BookError("The upgrade found records that do not match. The book has not been changed.")
             con.execute(f"PRAGMA user_version = {VERSION}")
             con.execute("COMMIT")
         except BaseException:
@@ -285,7 +354,8 @@ def counts(path):
         have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         names = [("orders", "order"), ("customers", "customer"), ("cycles", "bake_cycle"),
                  ("bake records", "bake_record"), ("correction notes", "bake_note"),
-                 ("ingredient weights", "prep_weight"), ("stiff starter weights", "starter_weight")]
+                 ("ingredient weights", "prep_weight"), ("stiff starter weights", "starter_weight"),
+                 ("quality checks", "quality_check"), ("photos", "quality_photo")]
         return {label: con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] if t in have else None
                 for label, t in names}
     finally:

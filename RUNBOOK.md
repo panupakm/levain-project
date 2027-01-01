@@ -47,6 +47,25 @@ If a page has typed text, it shows a Refresh button instead of reloading. Change
    own baking task, due before its Inclusions step. That time moves with the steps.
 6. Waits and working times come from the **Durations** page. The original Friday plan stays as it was.
 
+7. Dough °C, room °C and problems or notes are typed under each container's steps. There is no separate bake log.
+
+### Bake day
+
+1. **Baking** tab: tick the preheat when the oven goes on; the first load is due when the preheat ends. Each load is taken out
+   of the fridge, then baked. Later times follow from the real ones. Loads are filled in container order.
+2. Temperature, preheat time, loaves per load and minutes per load are on **Durations > Bake day**.
+3. **Quality check** tab: one entry per loaf, with its container, scores, weight, notes and up to 10 photos. The loaf count (good,
+   reject, sold, kept) is below it. **History** shows photos, notes and figures of the last three bakes side by side.
+4. Photos are shrunk to 2000 px and saved in `data/photos/`. **They are not inside the daily copies: copy that folder too.** A
+   removed photo leaves the screen, but its file stays so that an older copy of the book still works.
+5. After the Sunday following the bake, entries stay as they are; notes and photos can still be added. Other recorded values
+   can be corrected with a note from the cycle page.
+6. An earlier bake can be entered afterwards: add its cycle, enter the plan once, then open each container.
+
+## Upgrading to 2.6.0
+
+Old bake logs, one per style, move to the container that held that style. Ticks made on the old Bake day list are not carried over.
+
 ## Upgrading from 2.0.0-sliceA.1
 
 Stop the app and start it again. The first start saves `data/backups/before-upgrade-....db`, then adds the recipe and
@@ -76,7 +95,9 @@ By hand, if the app will not start:
 
 - A cycle becomes past, and append-only, when the Sunday after the bake ends. Filling a blank later is allowed
   and leaves a timestamped note.
-- "Complete" means every field except levain times, issues and feedback.
+- "Complete" means every field except levain times, bulk end, issues and feedback.
+- A container's scores and baked weight are the average of its checked loaves.
+- Starting values for 260/260 °C and 45 minutes per load come from requirements R8; 1 hour and 7 loaves from the owner.
 - Unaccounted = good loaves − sold − kept at home.
 - The data model has one coil-fold column but country coils twice: step 4 is in `coil_fold_at`, step 5 in `fold2_at`.
 - `stage_duration` has extra `wait_*` rows. Values labelled "placeholder" were not in the requirements.

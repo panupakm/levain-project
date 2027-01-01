@@ -1,7 +1,10 @@
 """Preparation sheet, recipes, and the upgrade of an existing book."""
+import re
 import sqlite3
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
@@ -90,7 +93,7 @@ class Sheet(unittest.TestCase):
             with self.assertRaises(db.BookError):
                 P.set_weight(self.con, self.c, 1, items[0]["id"], "done", "", True)
             with self.assertRaises(db.BookError):
-                P.set_task(self.con, self.c, "oven", True)
+                P.set_task(self.con, self.c, "levain_refresh", True)
 
     def test_tasks_for_each_day(self):
         t = P.tasks(self.con, self.c)
@@ -98,11 +101,10 @@ class Sheet(unittest.TestCase):
         self.assertIn("at least 140 g ready", t["dough"]["before"][0]["text"])
         self.assertEqual(t["dough"]["after"][0]["when"], "18:00")
         self.assertEqual(len(t["dough"]["after"]), 16)
-        self.assertNotIn("load2", [x["key"] for x in t["bake"]["before"]])
+        self.assertEqual(len(t["bake"]["after"]), 5)  # preheat, then 11 loaves in 2 loads
         self.plan({n: (s, "7") for n, s in FOUR.items()})
-        self.assertIn("load 2: 14", P.tasks(self.con, self.c)["bake"]["before"][-1]["text"])
-        P.set_task(self.con, self.c, "load2", True)
-        self.assertEqual(P.progress(P.weights(self.con, self.c), P.tasks(self.con, self.c))["bake"], (1, 5))
+        P.set_bake_step(self.con, self.c, "bake-on", "done", "", True)
+        self.assertEqual(P.progress(P.weights(self.con, self.c), P.tasks(self.con, self.c))["bake"], (1, 9))
 
     def test_nuts_and_sesame_are_baked_on_the_dough_day(self):
         nuts = ["Walnut and pecan, before baking", "Black and white sesame, before baking"]
@@ -125,6 +127,85 @@ class Sheet(unittest.TestCase):
             self.assertEqual([x["text"] for x in find()], ["Bake the nuts and sesame for container 2"])
         self.plan({1: ("country", "8")})
         self.assertEqual(find(), [])
+
+    def bake(self, key, at=None, tick=True):
+        P.set_bake_step(self.con, self.c, key, "done" if at is None else "actual", at or "", tick)
+
+    def bake_due(self):
+        return [x["due"] for x in P.bake_steps(self.con, self.c)]
+
+    def test_bake_day_loads_of_seven(self):
+        self.plan({1: ("country", "8"), 2: ("multigrain", "3"), 3: ("country", "5")})
+        self.assertEqual([x["from"] for x in P.loads(self.con, self.c)],
+                         [[(1, "country", 7)], [(1, "country", 1), (2, "multigrain", 3), (3, "country", 3)], [(3, "country", 2)]])
+        rows = P.bake_steps(self.con, self.c)
+        self.assertEqual(rows[0]["name"], "Preheat top and bottom deck for 1 hour")
+        self.assertIn("Top 260 °C, bottom 260 °C", rows[0]["note"])
+        self.assertIn("take 7 loaves out of the fridge", rows[1]["name"])
+        self.assertEqual(self.bake_due(), [""] * 7)
+
+    def test_bake_times_follow_the_real_ones(self):
+        with at("2027-01-16T20:30:00"):
+            self.bake("bake-on")
+            self.assertEqual(self.bake_due(), ["", "21:30", "~22:15", "~22:15", "~23:00"])
+        with at("2027-01-16T23:50:00"):
+            self.bake("bake1-out", "21:40")
+            self.assertEqual(self.bake_due(), ["", "", "~22:25", "~22:25", "~23:10"])
+            self.bake("bake1-done", "2250")
+            self.assertEqual(self.bake_due()[3:], ["22:50", "~23:35"])
+            for bad in ("20:00", "23:55", "late"):  # before the preheat, not yet happened, not a time
+                with self.assertRaises(db.BookError):
+                    self.bake("bake1-out", bad)
+            self.bake("bake2-out", "23:40")
+        with at("2027-01-17T00:30:00"):
+            self.bake("bake2-done", "00:20")
+            self.assertEqual(P.bake_steps(self.con, self.c)[-1]["at"], "00:20")
+            self.bake("bake2-done", "")
+            self.assertFalse(P.bake_steps(self.con, self.c)[-1]["done"])
+
+    def test_steps_fill_the_record_of_their_own_container(self):
+        self.plan({1: ("country", "8"), 2: ("country", "3")})
+        self.step("b1-step1", "18:20")
+        self.step("b2-step1", "18:40")
+        self.step("b1-step4", "21:55")
+        with at("2027-01-16T21:00:00"):
+            self.bake("bake-on", "20:00")
+            self.bake("bake1-out")
+        one, two = (R.load(self.con, self.c, k) for k in ("b1", "b2"))
+        self.assertEqual([R.show(f, one["current"][f]) for f in ("mix1_at", "coil_fold_at", "fridge_out_at")], ["18:20", "21:55", "21:00"])
+        self.assertEqual([R.show(f, two["current"][f]) for f in ("mix1_at", "coil_fold_at", "fridge_out_at")], ["18:40", "", ""])
+        R.set_one(self.con, self.c, "b2", "dough_temp_c", "25.5")
+        R.set_one(self.con, self.c, "b2", "dough_temp_c", "")
+        R.set_one(self.con, self.c, "b2", "room_temp_c", "28")
+        two = R.load(self.con, self.c, "b2")["current"]
+        self.assertEqual((two["dough_temp_c"], two["room_temp_c"]), (None, 28))
+        self.assertIsNone(R.load(self.con, self.c, "b1")["current"]["room_temp_c"])
+        self.assertEqual([h["batch"] for h in R.history(self.con, "country")], [1, 2])
+        with at("2027-01-18T09:00:00"):  # past: a step time can still be corrected, with a note
+            R.correct(self.con, self.c, "b1", "mix1_at", "18:25", "clock was slow")
+            s = R.load(self.con, self.c, "b1")
+            self.assertEqual([R.show("mix1_at", s[k]["mix1_at"]) for k in ("original", "current")], ["18:20", "18:25"])
+            with self.assertRaises(db.BookError):
+                R.set_one(self.con, self.c, "b1", "room_temp_c", "28")
+
+    def test_record_follows_its_bread_when_the_plan_changes(self):
+        R.set_one(self.con, self.c, "b1", "dough_temp_c", "25")
+        self.plan({1: ("multigrain", "3"), 3: ("country", "8")})
+        self.assertEqual(R.load(self.con, self.c, "b3")["current"]["dough_temp_c"], 25)
+        self.assertIsNone(R.load(self.con, self.c, "b1")["current"]["dough_temp_c"])
+        self.plan({1: ("multigrain", "3")})
+        self.assertEqual(len(R.keys(self.con, self.c["id"])), 2)  # kept, outside the plan
+        self.assertEqual(R.history(self.con, "country")[0]["current"]["dough_temp_c"], 25)
+        self.plan({2: ("country", "8")})
+        self.assertEqual(R.load(self.con, self.c, "b2")["current"]["dough_temp_c"], 25)
+
+    def test_past_bake_can_be_planned_once(self):
+        c = R.cycle(self.con, R.add_cycle(self.con, "2026-12-12"))
+        R.save_plan(self.con, c, "18:00", {1: ("cheese", "3")})
+        R.save(self.con, c, "b1", {"loaves_good": "3"})
+        self.assertEqual(R.history(self.con, "cheese")[0]["current"]["loaves_good"], 3)
+        with self.assertRaises(db.BookError):
+            R.save_plan(self.con, c, "18:00", {1: ("country", "3")})
 
     def due(self):
         return {x["key"]: x["due"].strip("~") or x["at"] for x in P.steps(self.con, self.c)}
@@ -307,7 +388,9 @@ class Upgrade(unittest.TestCase):
 
     def test_flax_correction_keeps_an_owner_edit(self):
         for before, after in ((27, 17), (20, 20)):
-            db.init(self.path)
+            self.path.unlink()
+            with patch("bakery.db.VERSION", 5):
+                db.init(self.path)
             con = db.connect(self.path)
             con.execute("UPDATE recipe_item SET grams_per_loaf=? WHERE ingredient LIKE 'Flax%'", (before,))
             con.execute("PRAGMA user_version = 3")
@@ -319,7 +402,8 @@ class Upgrade(unittest.TestCase):
             con.close()
 
     def test_version_4_book_moves_the_nuts_once(self):
-        db.init(self.path)
+        with patch("bakery.db.VERSION", 5):
+            db.init(self.path)
         con = db.connect(self.path)
         self.addCleanup(con.close)
         con.execute("UPDATE recipe_item SET day='prep' WHERE day='dough' AND (ingredient LIKE 'Walnut%' OR ingredient LIKE '%sesame%')")
@@ -330,6 +414,28 @@ class Upgrade(unittest.TestCase):
         got = {r["ingredient"].split(",")[0]: (r["day"], r["grams_per_loaf"]) for r in P.recipe(con, "multigrain")}
         self.assertEqual((got["Walnut and pecan"], got["Black and white sesame"]), (("dough", 30), ("dough", 13)))
         self.assertEqual((got["Flax seed"], got["Sprouted sunflower"]), (("prep", 27), ("prep", 25)))
+
+    def test_version_5_logs_move_to_their_container(self):
+        con = db.connect(self.path)
+        self.addCleanup(con.close)
+        con.execute("INSERT INTO batch VALUES (1, 2, 'cheese', 3)")
+        for style, no in (("cheese", 2), ("country", None)):
+            con.execute("INSERT INTO bake_record (bake_cycle_id, style, batch_no, dough_temp_c, mix1_at, recorded_at) "
+                        "VALUES (1, ?, ?, 24, '2027-01-15T18:15:00+07:00', 'x')", (style, no))
+        con.execute("INSERT INTO cycle_style_count VALUES (1, 'cheese', 2, 1)")
+        con.execute("INSERT INTO bake_note (bake_record_id, field, old_value, new_value, note, noted_at) "
+                    "VALUES (1, 'dough_temp_c', '24.0', '25.0', 'misread', 'x')")
+        con.commit()
+        db.init(self.path)
+        c = R.cycle(con, 1)
+        s = R.load(con, c, "b2")
+        self.assertEqual([s["current"][f] for f in ("sold", "kept_home", "dough_temp_c")], [2, 1, 25])
+        self.assertEqual((R.show("mix1_at", s["current"]["mix1_at"]), s["original"]["dough_temp_c"]), ("18:15", 24))
+        self.assertEqual(R.load(con, c, "2")["style"], "country")
+        with self.assertRaises(sqlite3.IntegrityError):
+            con.execute("DELETE FROM bake_record")
+        with self.assertRaises(sqlite3.IntegrityError):  # notes still belong to a real record
+            con.execute("INSERT INTO bake_note (bake_record_id, field, note, noted_at) VALUES (99, 'sold', 'x', 'x')")
 
     def test_restoring_an_old_copy_upgrades_it(self):
         b = Backups(self.path)
@@ -375,6 +481,106 @@ class Screens(WebBase):
         code, html = self.req(url, {"what": "actual", "task": "b1-step1", "actual": "<b>", "done": "0"})
         self.assertEqual(code, 400)
         self.assertIn("19:05 or 1905", html)
+
+    def upload(self, path, fields, photos=()):
+        mark, out = "xYzBoundary", b""
+        for k, v in fields.items():
+            out += f'--{mark}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+        for p in photos:
+            out += f'--{mark}\r\nContent-Disposition: form-data; name="photo"; filename="a.jpg"\r\nContent-Type: image/jpeg\r\n\r\n'.encode() + p + b"\r\n"
+        r = urllib.request.Request(f"http://127.0.0.1:{self.srv.server_port}{path}", out + f"--{mark}--\r\n".encode(),
+                                   {"Content-Type": f"multipart/form-data; boundary={mark}"})
+        try:
+            with urllib.request.urlopen(r) as f:
+                return f.status, f.read().decode()
+        except urllib.error.HTTPError as x:
+            return x.code, x.read().decode()
+
+    def start(self, day):
+        self.req("/", {"bake_date": day})
+        self.req("/cycle/1", {"mix_start": "18:00", "s1": "country", "n1": "8", "s2": "cheese", "n2": "3"})
+
+    def test_breadcrumbs(self):
+        self.start("2099-01-03")
+        name = "Fri 2 Jan to Sat 3 Jan 2099"
+        for path, last in (("prep", "Preparation sheet"), ("prep/bake", "Preparation sheet"), ("quality", "Preparation sheet"),
+                           ("schedule", "Friday schedule"), ("record/b1", "Country loaf, container 1")):
+            self.assertIn(f'<li><a href="/">Cycles</a><li><a href="/cycle/1">{name}</a><li aria-current="page">{last}',
+                          self.req(f"/cycle/1/{path}")[1])
+        self.assertIn(f'<li><a href="/">Cycles</a><li aria-current="page">{name}', self.req("/cycle/1")[1])
+        self.assertNotIn("Bake log", self.req("/cycle/1")[1])
+
+    def test_bake_screen(self):
+        self.start("2099-01-03")
+        url = "/cycle/1/prep/bake"
+        _, html = self.req(url, {"what": "actual", "task": "bake-on", "actual": "20:30", "done": "0"})
+        self.assertIn("Ready at 21:30", html)
+        self.assertIn("7 Country loaf (container 1)", html)
+        self.assertIn("1/5 done", html)
+        self.assertIn("Quality check (0)", html)
+        self.assertEqual(self.req(url, {"field": "oven_top_c", "key": "all", "actual": "230"})[0], 200)
+        self.assertIn("230", self.req("/cycle/1/record/b2")[1])
+        self.assertEqual(self.req(url, {"field": "oven_top_c", "key": "all", "actual": "999"})[0], 400)
+        self.assertEqual(self.req(url, {"field": "recorded_at", "key": "b1", "actual": "1"})[0], 400)
+        code, html = self.req("/cycle/1/prep/dough", {"field": "issues", "key": "b2", "actual": "แป้งเหลว <b>"})
+        self.assertIn("แป้งเหลว &lt;b&gt;", html)
+
+    def test_quality_check_with_photos(self):
+        self.start("2099-01-03")
+        url, jpg = "/cycle/1/quality", b"\xff\xd8\xff\r\n--x\r\n\r\n\x00\xff\r\n"
+        code, html = self.upload(url, {"container": "1", "crust": "4", "crumb": "2", "overall": "", "weight": "690", "notes": "โพรงใหญ่ <b>"}, [jpg, b"\x89PNG\r\n\x1a\n1"])
+        self.assertEqual(code, 200)
+        self.assertIn("Crust 4/5, Crumb 2/5, 690 g", html)
+        self.assertIn("โพรงใหญ่ &lt;b&gt;", html)
+        names = re.findall(r'src="/photo/([^"]+)"', html)
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.server_port}/photo/{names[0]}") as f:
+            self.assertEqual((f.read(), f.headers["Content-Type"]), (jpg, "image/jpeg"))
+        self.upload(url, {"container": "1", "crust": "5"})
+        self.assertIn("4.5", self.req("/cycle/1/record/b1")[1])  # average of the two loaves
+        self.assertIn(names[0], self.req("/history/country")[1])
+        for fields, files in (({"container": "1"}, []), ({"container": "4", "crust": "1"}, []), ({"container": "1", "crust": "9"}, []),
+                              ({"container": "1", "notes": "kept text"}, [b"<html>"])):
+            code, html = self.upload(url, fields, files)
+            self.assertEqual(code, 400)
+        self.assertIn("kept text", html)
+        self.assertEqual(len(list((self.app.book.parent / "photos").iterdir())), 2)
+        self.assertEqual(self.req("/photo/../bakery.db")[0], 404)
+        self.assertEqual(self.req("/photo/1-1-0000.jpg")[0], 404)
+        _, html = self.upload("/cycle/1/quality/1", {"container": "2", "crust": "3", "x_1": "on"}, [jpg])
+        self.assertNotIn(names[0], html)
+        self.assertIn(names[1], html)
+        self.assertIn("Container 2, Mixed cheese", html)
+        _, html = self.upload("/cycle/1/quality/1", {"delete": "yes"})
+        self.assertNotIn("Container 2, Mixed cheese", html)
+
+    def test_past_quality_check_only_grows(self):
+        self.start("2026-12-12")
+        self.upload("/cycle/1/quality", {"container": "1", "crust": "4", "notes": "first"})
+        _, html = self.upload("/cycle/1/quality/1", {"container": "1", "crust": "1", "delete": "yes", "more": "bake longer"})
+        self.assertIn("Crust 4/5", html)
+        self.assertIn("first", html)
+        self.assertIn("bake longer", html)
+
+    def test_loaf_count_per_container(self):
+        self.start("2099-01-03")
+        good = {"form": "counts", "b1_loaves_good": "8", "b1_sold": "6", "b1_kept_home": "1", "b2_sold": "3"}
+        code, html = self.req("/cycle/1/quality", good)
+        self.assertEqual(code, 200)
+        self.assertIn("1 unaccounted in container 1", html)
+        code, html = self.req("/cycle/1/quality", {**good, "b2_sold": "24"})
+        self.assertEqual(code, 400)
+        self.assertIn("the limit is 24", html)
+
+    def test_bake_day_settings(self):
+        form = {k: str(v) for k, v in S.DEFAULTS.items()}
+        good = {**form, "preheat_minutes": "90", "top_c": "250", "bottom_c": "240", "load_loaves": "14", "load_minutes": "40"}
+        self.start("2099-01-03")
+        self.assertEqual(self.req("/durations", good)[0], 200)
+        _, html = self.req("/cycle/1/prep/bake")
+        self.assertIn("for 90 minutes", html)
+        self.assertIn("Top 250 °C, bottom 240 °C", html)
+        self.assertIn("take 11 loaves out", html)
+        self.assertEqual(self.req("/durations", {**good, "load_loaves": "0"})[0], 400)
 
     def test_stiff_starter_recipe_page(self):
         self.assertIn("263 g bread flour, 132 g water, 132 g levain", self.req("/recipes/starter")[1])

@@ -71,36 +71,38 @@ class Book(unittest.TestCase):
         self.addCleanup(self.con.close)
 
     def cyc(self, day):
-        return R.cycle(self.con, R.add_cycle(self.con, day))
+        c = R.cycle(self.con, R.add_cycle(self.con, day))
+        R.save_plan(self.con, c, "18:00", {n: (s, "7") for n, s in FOUR.items()})
+        return c
 
-    def load(self, c, style="country"):
-        return R.load(self.con, c["id"], style)
+    def load(self, c, key="b1"):
+        return R.load(self.con, c, key)
 
     def test_ac1_3_partial_then_complete(self):
         with at("2027-01-16T10:00:00"):
             c = self.cyc("2027-01-16")
             self.assertEqual(self.load(c)["status"], "not started")
-            R.save(self.con, c, "country", {"crust_score": "4"})
+            R.save(self.con, c, "b1", {"crust_score": "4"})
             self.assertEqual(self.load(c)["status"], "partial")
             full = {f: {"time": "19:00", "text": "", "score": "3"}.get(R.FIELDS[f][1], "5")
                     for f in R.fields_for("country") if f not in R.NOT_NEEDED}
-            R.save(self.con, c, "country", full)
+            R.save(self.con, c, "b1", full)
             self.assertEqual(self.load(c)["status"], "complete")
 
     def test_ac1_4_past_is_append_only(self):
         with at("2027-01-17T23:00:00"):
             c = self.cyc("2027-01-16")
-            R.save(self.con, c, "country", {"dough_temp_c": "25.5", "sold": "7"})
-            R.save(self.con, c, "country", {"dough_temp_c": "26", "o_dough_temp_c": "25.5"})
+            R.save(self.con, c, "b1", {"dough_temp_c": "25.5", "sold": "7"})
+            R.save(self.con, c, "b1", {"dough_temp_c": "26", "o_dough_temp_c": "25.5"})
             self.assertEqual(self.load(c)["notes"], [])
         with at("2027-01-18T00:00:00"):
             with self.assertRaises(db.BookError):
-                R.save(self.con, c, "country", {"dough_temp_c": "20", "o_dough_temp_c": "26"})
+                R.save(self.con, c, "b1", {"dough_temp_c": "20", "o_dough_temp_c": "26"})
             with self.assertRaises(db.BookError):
-                R.correct(self.con, c, "country", "dough_temp_c", "24", " ")
-            R.correct(self.con, c, "country", "dough_temp_c", "24.5", "misread")
-            R.correct(self.con, c, "country", "sold", "8", "one more found")
-            R.save(self.con, c, "country", {"room_temp_c": "28"})
+                R.correct(self.con, c, "b1", "dough_temp_c", "24", " ")
+            R.correct(self.con, c, "b1", "dough_temp_c", "24.5", "misread")
+            R.correct(self.con, c, "b1", "sold", "8", "one more found")
+            R.save(self.con, c, "b1", {"room_temp_c": "28"})
             s = self.load(c)
             self.assertEqual((s["original"]["dough_temp_c"], s["current"]["dough_temp_c"]), (26.0, 24.5))
             self.assertEqual((s["original"]["sold"], s["current"]["sold"]), (7, 8))
@@ -113,16 +115,16 @@ class Book(unittest.TestCase):
     def test_ac1_5_unaccounted(self):
         with at("2027-01-16T10:00:00"):
             c = self.cyc("2027-01-16")
-            R.save(self.con, c, "cheese", {"loaves_good": "8", "sold": "6"})
-            self.assertIsNone(self.load(c, "cheese")["unaccounted"])
-            R.save(self.con, c, "cheese", {"kept_home": "1"})
-            self.assertEqual(self.load(c, "cheese")["unaccounted"], 1)
+            R.save(self.con, c, "b4", {"loaves_good": "8", "sold": "6"})
+            self.assertIsNone(self.load(c, "b4")["unaccounted"])
+            R.save(self.con, c, "b4", {"kept_home": "1"})
+            self.assertEqual(self.load(c, "b4")["unaccounted"], 1)
 
     def test_ac1_2_three_bakes_with_deltas(self):
         with at("2027-02-27T10:00:00"):
             for day, mix, temp, score in [("2027-01-02", "18:00", "20", "1"), ("2027-01-16", "18:00", "24", "3"),
                                           ("2027-01-30", "23:50", "25.5", "5"), ("2027-02-13", "00:10", "25", "4")]:
-                R.save(self.con, self.cyc(day), "country", {"mix1_at": mix, "dough_temp_c": temp, "crust_score": score})
+                R.save(self.con, self.cyc(day), "b1", {"mix1_at": mix, "dough_temp_c": temp, "crust_score": score})
         h = R.history(self.con, "country")
         self.assertEqual([b["cycle"]["bake_date"] for b in h], ["2027-02-13", "2027-01-30", "2027-01-16"])
         self.assertEqual([h[0]["delta"][f] for f in ("mix1_at", "dough_temp_c", "crust_score")], ["+20 min", "-0.5 °C", "-1 pt"])
@@ -132,9 +134,9 @@ class Book(unittest.TestCase):
     def test_rule_1_limits(self):
         with at("2027-01-10T10:00:00"):
             c = self.cyc("2027-01-16")
-            R.save(self.con, c, "country", {"sold": "20"})
+            R.save(self.con, c, "b1", {"sold": "20"})
             with self.assertRaises(db.BookError):
-                R.save(self.con, c, "cheese", {"sold": "5"})
+                R.save(self.con, c, "b4", {"sold": "5"})
             self.con.rollback()
             c = self.cyc("2027-01-16")
             R.save_plan(self.con, c, "18:00", {n: (s, "7") for n, s in FOUR.items()})
@@ -148,12 +150,12 @@ class Book(unittest.TestCase):
         c = self.cyc("2099-01-03")
         for f, v in (("dough_temp_c", "nan"), ("oven_top_c", "2.5"), ("crust_score", "6"), ("mix1_at", "25:00")):
             with self.assertRaises(db.BookError):
-                R.save(self.con, c, "country", {f: v})
+                R.save(self.con, c, "b1", {f: v})
 
     def test_stale_screen_does_not_blank_newer_values(self):
         c = self.cyc("2099-01-03")
-        R.save(self.con, c, "country", {"room_temp_c": "28", "o_room_temp_c": ""})
-        R.save(self.con, c, "country", {"room_temp_c": "", "o_room_temp_c": "", "sold": "3", "o_sold": ""})
+        R.save(self.con, c, "b1", {"room_temp_c": "28", "o_room_temp_c": ""})
+        R.save(self.con, c, "b1", {"room_temp_c": "", "o_room_temp_c": "", "sold": "3", "o_sold": ""})
         self.assertEqual(self.load(c)["current"]["room_temp_c"], 28.0)
 
 
@@ -246,15 +248,15 @@ class Web(unittest.TestCase):
         self.assertIn("02:00–02:15", html)
         self.assertIn("Copy as text", html)
         thai = "คุณหญิงสมศรี ณ อยุธยา: ขนมปังนุ่มมาก <b>"
-        _, html = self.req("/cycle/1/log/country", {"feedback": thai, "loaves_good": "6", "sold": "4", "kept_home": "1"})
+        _, html = self.req("/cycle/1/record/b1", {"feedback": thai, "loaves_good": "6", "sold": "4", "kept_home": "1"})
         self.assertIn("คุณหญิงสมศรี ณ อยุธยา: ขนมปังนุ่มมาก &lt;b&gt;", html)
         self.assertIn("Partial record", html)
         self.assertIn("1 unaccounted", html)
         self.assertEqual(self.req("/history/country")[0], 200)
-        code, html = self.req("/cycle/1/log/country", {"oven_top_c": "999", "issues": "kept text"})
+        code, html = self.req("/cycle/1/record/b1", {"oven_top_c": "999", "issues": "kept text"})
         self.assertEqual(code, 400)
         self.assertIn("kept text", html)
-        self.assertEqual(self.req("/cycle/1/log/rye")[0], 404)
+        self.assertEqual(self.req("/cycle/1/record/b2x")[0], 404)
         self.assertEqual(self.req("/cycle/7")[0], 404)
 
     def test_ac9_3_restore_needs_confirmation(self):

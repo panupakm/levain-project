@@ -1,4 +1,6 @@
-"""R1: cycles, plans and the bake log."""
+"""R1: cycles, plans and the bake record of each container.
+
+A record is named by a key: "b2" is container 2, a plain number is the id of a record whose style is not in the plan."""
 from datetime import date, datetime, timedelta
 
 from . import db
@@ -35,8 +37,7 @@ FIELDS = {
     "issues": ("Issues", "text", 0, 0),
     "feedback": ("Feedback", "text", 0, 0),
 }
-COUNT_FIELDS = ("sold", "kept_home")
-NOT_NEEDED = {"levain_refresh_at", "levain_stiff_at", "issues", "feedback"}
+NOT_NEEDED = {"levain_refresh_at", "levain_stiff_at", "bulk_end_at", "issues", "feedback"}
 
 
 def label(field, style):
@@ -85,15 +86,19 @@ def batches(con, cid):
     return con.execute("SELECT * FROM batch WHERE bake_cycle_id=? ORDER BY batch_no", (cid,)).fetchall()
 
 
-def planned(con, cid, style):
-    """(first batch number, loaves), or (None, None) when the style is not planned."""
-    mine = [b for b in batches(con, cid) if b["style"] == style]
-    return (mine[0]["batch_no"], sum(b["loaves"] for b in mine)) if mine else (None, None)
+def key_of(rec):
+    return f"b{rec['batch_no']}" if rec["batch_no"] else str(rec["id"])
+
+
+def keys(con, cid):
+    """Every container in the plan, then any record whose style is no longer in the plan."""
+    return [f"b{b['batch_no']}" for b in batches(con, cid)] + [
+        str(r["id"]) for r in con.execute("SELECT id FROM bake_record WHERE bake_cycle_id=? AND batch_no IS NULL ORDER BY id", (cid,))]
 
 
 def save_plan(con, cyc, mix_start, slots):
     """slots: {batch_no: (style, loaves_text)}; style '' = container not used."""
-    if is_past(cyc):
+    if is_past(cyc) and batches(con, cyc["id"]):  # a past bake can still be entered once
         raise BookError("This cycle is past, so its plan can no longer change.")
     try:
         mix_start = datetime.strptime(mix_start, "%H:%M").strftime("%H:%M")
@@ -115,9 +120,17 @@ def save_plan(con, cyc, mix_start, slots):
     con.execute("UPDATE bake_cycle SET mix_start=? WHERE id=?", (mix_start, cyc["id"]))
     con.execute("DELETE FROM batch WHERE bake_cycle_id=?", (cyc["id"],))
     con.executemany("INSERT INTO batch VALUES (?,?,?,?)", rows)
-    for style in STYLE_NAME:  # a log started before the plan changed follows the plan
-        con.execute("UPDATE bake_record SET batch_no=?, loaves_planned=? WHERE bake_cycle_id=? AND style=?",
-                    (*planned(con, cyc["id"], style), cyc["id"], style))
+    # A record started before the plan changed follows its bread to the container that now holds it.
+    recs = con.execute("SELECT id, style, batch_no FROM bake_record WHERE bake_cycle_id=? ORDER BY batch_no IS NULL, batch_no",
+                       (cyc["id"],)).fetchall()
+    con.execute("UPDATE bake_record SET batch_no=NULL, loaves_planned=NULL WHERE bake_cycle_id=?", (cyc["id"],))
+    free = {no: (style, n) for _, no, style, n in rows}
+    place = {r["id"]: r["batch_no"] for r in recs if free.get(r["batch_no"], ("",))[0] == r["style"]}
+    for r in recs:
+        no = place.get(r["id"]) or next((n for n in free if free[n][0] == r["style"] and n not in place.values()), None)
+        if no:
+            place[r["id"]] = no
+            con.execute("UPDATE bake_record SET batch_no=?, loaves_planned=? WHERE id=?", (no, free[no][1], r["id"]))
 
 
 # ---- values ----
@@ -162,14 +175,22 @@ def typed(field, text):
     return float(text) if kind == "real" else int(text)
 
 
-def load(con, cid, style):
-    """Original values, notes, and current values (original + latest correction)."""
-    rec = con.execute("SELECT * FROM bake_record WHERE bake_cycle_id=? AND style=?", (cid, style)).fetchone()
-    cnt = con.execute("SELECT * FROM cycle_style_count WHERE bake_cycle_id=? AND style=?", (cid, style)).fetchone()
-    original = {}
-    for f in FIELDS:
-        row = cnt if f in COUNT_FIELDS else rec
-        original[f] = row[f] if row else None
+def load(con, cyc, key):
+    """Original values, notes, and current values (original + latest correction). None = no such record.
+
+    Step times and loaf scores are not stored twice: they are read from the steps and the quality checks."""
+    from . import prep as P, quality as Q
+    b = None
+    if key.startswith("b"):
+        b = con.execute("SELECT * FROM batch WHERE bake_cycle_id=? AND batch_no=?", (cyc["id"], key[1:])).fetchone()
+        rec = con.execute("SELECT * FROM bake_record WHERE bake_cycle_id=? AND batch_no=?", (cyc["id"], key[1:])).fetchone()
+    else:
+        rec = con.execute("SELECT * FROM bake_record WHERE bake_cycle_id=? AND id=? AND batch_no IS NULL", (cyc["id"], key)).fetchone()
+    if not (b if key.startswith("b") else rec):
+        return None
+    style = (b or rec)["style"]
+    derived = {**P.step_times(con, cyc, b), **Q.averages(con, cyc["id"], b["batch_no"], style)} if b else {}
+    original = {f: derived.get(f, rec[f] if rec else None) for f in FIELDS}
     notes = con.execute("SELECT * FROM bake_note WHERE bake_record_id=? ORDER BY id",
                         (rec["id"],)).fetchall() if rec else []
     current = dict(original)
@@ -177,21 +198,31 @@ def load(con, cid, style):
         current[n["field"]] = typed(n["field"], n["new_value"])
     missing = [f for f in fields_for(style) if f not in NOT_NEEDED and current[f] is None]
     trio = [current[f] for f in ("loaves_good", "sold", "kept_home")]
-    return {"record": rec, "original": original, "current": current, "notes": notes, "missing": missing,
-            "status": "not started" if rec is None else "partial" if missing else "complete",
+    return {"key": key, "batch": b["batch_no"] if b else None, "style": style, "record": rec, "derived": derived,
+            "loaves": b["loaves"] if b else None, "original": original, "current": current, "notes": notes, "missing": missing,
+            "status": "not started" if all(v is None for v in current.values()) else "partial" if missing else "complete",
             "unaccounted": None if None in trio else trio[0] - trio[1] - trio[2]}
 
 
-def check_sold(con, cid):
-    total = sum(load(con, cid, s)["current"]["sold"] or 0 for s in STYLE_NAME)
+def check_sold(con, cyc):
+    total = sum(load(con, cyc, k)["current"]["sold"] or 0 for k in keys(con, cyc["id"]))
     if total > 24:
-        raise BookError(f"Sold adds up to {total} across the four styles; the limit is 24.")
+        raise BookError(f"Sold adds up to {total} across the containers; the limit is 24.")
 
 
-def save(con, cyc, style, form):
+def record_id(con, cyc, state):
+    if state["record"]:
+        return state["record"]["id"]
+    return con.execute("INSERT INTO bake_record (bake_cycle_id, style, batch_no, loaves_planned, recorded_at) VALUES (?,?,?,?,?)",
+                       (cyc["id"], state["style"], state["batch"], state["loaves"], db.now().isoformat())).lastrowid
+
+
+def save(con, cyc, key, form):
     """Write only fields the user changed. o_<field> carries what the screen showed."""
-    cid, state = cyc["id"], load(con, cyc["id"], style)
-    past, is_new = is_past(cyc), state["record"] is None
+    state = load(con, cyc, key)
+    if not state:
+        raise BookError("The plan changed. Reload the page.")
+    style, past, is_new = state["style"], is_past(cyc), state["record"] is None
     changes = {}
     for f in fields_for(style):
         new, seen = (form.get(k, "").replace("\r\n", "\n").strip() for k in (f, "o_" + f))
@@ -203,26 +234,33 @@ def save(con, cyc, style, form):
             continue
         if past and state["current"][f] is not None:
             raise BookError(f"{label(f, style)} is already recorded for a past bake. Use Correct instead.")
+        if f in state["derived"]:
+            raise BookError(f"{label(f, style)} comes from the steps or the quality checks. Change it there.")
         changes[f] = v
     if not changes:
         return
-    stamp = db.now().isoformat()
-    if is_new:
-        con.execute("INSERT INTO bake_record (bake_cycle_id, style, batch_no, loaves_planned, recorded_at) "
-                    "VALUES (?,?,?,?,?)", (cid, style, *planned(con, cid, style), stamp))
-    con.execute("INSERT OR IGNORE INTO cycle_style_count (bake_cycle_id, style) VALUES (?,?)", (cid, style))
-    rid = con.execute("SELECT id FROM bake_record WHERE bake_cycle_id=? AND style=?", (cid, style)).fetchone()[0]
+    rid = record_id(con, cyc, state)
     for f, v in changes.items():  # f comes from FIELDS, never from the request
-        table = "cycle_style_count" if f in COUNT_FIELDS else "bake_record"
-        con.execute(f"UPDATE {table} SET {f}=? WHERE bake_cycle_id=? AND style=?", (v, cid, style))
+        con.execute(f"UPDATE bake_record SET {f}=? WHERE id=?", (v, rid))
         if past and not is_new:
             con.execute("INSERT INTO bake_note (bake_record_id, field, new_value, note, noted_at) "
-                        "VALUES (?,?,?,?,?)", (rid, f, str(v), "Blank filled in after the bake", stamp))
-    check_sold(con, cid)
+                        "VALUES (?,?,?,?,?)", (rid, f, str(v), "Blank filled in after the bake", db.now().isoformat()))
+    check_sold(con, cyc)
 
 
-def correct(con, cyc, style, field, text, note):
-    state = load(con, cyc["id"], style)
+def set_one(con, cyc, key, field, text):
+    """One value typed on a sheet, which saves by itself; empty clears it."""
+    if is_past(cyc):
+        raise BookError("This cycle is past, so its sheet can no longer change.")
+    state = load(con, cyc, key)
+    if not state or field not in fields_for(state["style"]):
+        raise BookError("The plan changed. Reload the page.")
+    save(con, cyc, key, {field: text, "o_" + field: show(field, state["current"][field])})
+
+
+def correct(con, cyc, key, field, text, note):
+    state = load(con, cyc, key)
+    style = state["style"]
     if field not in fields_for(style) or state["current"][field] is None:
         raise BookError("There is no recorded value to correct.")
     if not note.strip():
@@ -235,18 +273,22 @@ def correct(con, cyc, style, field, text, note):
     if v == old:
         raise BookError("That is the value already recorded.")
     con.execute("INSERT INTO bake_note (bake_record_id, field, old_value, new_value, note, noted_at) "
-                "VALUES (?,?,?,?,?,?)", (state["record"]["id"], field, str(old), str(v), note.strip(),
+                "VALUES (?,?,?,?,?,?)", (record_id(con, cyc, state), field, str(old), str(v), note.strip(),
                                          db.now().isoformat()))
-    check_sold(con, cyc["id"])
+    check_sold(con, cyc)
 
 
 # ---- history ----
 
 def history(con, style, limit=3):
-    """Newest first. Each delta compares with the next older bake."""
-    cycles = con.execute("SELECT c.* FROM bake_cycle c JOIN bake_record r ON r.bake_cycle_id=c.id "
-                         "WHERE r.style=? ORDER BY c.bake_date DESC LIMIT ?", (style, limit)).fetchall()
-    bakes = [{"cycle": c, **load(con, c["id"], style)} for c in cycles]
+    """One entry per container, newest first, for the last few bakes. Each delta compares with the next entry."""
+    bakes, seen = [], 0
+    for c in con.execute("SELECT * FROM bake_cycle ORDER BY bake_date DESC").fetchall():
+        mine = [s for s in (load(con, c, k) for k in keys(con, c["id"])) if s["style"] == style and s["status"] != "not started"]
+        bakes += [{"cycle": c, **s} for s in mine]
+        seen += bool(mine)
+        if seen == limit:
+            break
     for b, older in zip(bakes, bakes[1:] + [None]):
         b["delta"] = {f: delta(f, b, older) for f in FIELDS} if older else {}
     return bakes

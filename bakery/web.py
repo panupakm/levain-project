@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from . import db, prep_screens as W, screens as V
+from . import db, prep_screens as W, quality as Q, screens as V
 from .db import BookError
 
 HERE = Path(__file__).parent
@@ -23,13 +23,42 @@ ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (CYCLE + "/prep/([a-z]+)", W.prep_page, W.prep_post),
     (r"/recipes/(starter)", W.starter_page, W.starter_post),
     (f"/recipes/{STYLE}", W.recipe_page, W.recipe_post),
-    (f"{CYCLE}/log/{STYLE}", V.log_page, V.log_post),
-    (f"{CYCLE}/log/{STYLE}/correct/([a-z0-9_]+)", V.correct_page, V.correct_post),
+    (CYCLE + "/quality", Q.quality_page, Q.quality_post),
+    (CYCLE + r"/quality/(\d{1,9})", Q.check_page, Q.check_post),
+    (CYCLE + r"/record/(b[1-4]|\d{1,9})", V.record_page, V.record_post),
+    (CYCLE + r"/record/(b[1-4]|\d{1,9})/correct/([a-z0-9_]+)", V.correct_page, V.correct_post),
     (f"/history/{STYLE}", V.history_page, None),
     (r"/durations", V.durations_page, V.durations_post),
     (r"/backup", V.backup_page, V.backup_post),
     (r"/backup/done", V.restored_page, None),
     (r"/backup/restore/([A-Za-z0-9.-]+)", V.restore_page, V.restore_post)]]
+
+
+MAX_TEXT, MAX_UPLOAD = 1_000_000, 80_000_000
+
+
+class Form(dict):
+    """Text fields, plus the bytes of any photos in .files"""
+    files = ()
+
+
+def read_form(body, ctype):
+    """Raises ValueError when the text is not UTF-8 or the parts make no sense."""
+    boundary = re.search(r'multipart/form-data;.*boundary="?([^";]+)', ctype)
+    if not boundary:
+        return Form(parse_qsl(body.decode("utf-8"), keep_blank_values=True, errors="strict"))
+    form, files = Form(), []
+    for part in (b"\r\n" + body).split(b"\r\n--" + boundary[1].encode("ascii"))[1:-1]:
+        head, _, data = part.partition(b"\r\n\r\n")
+        name = re.search(r'; name="([^"]*)"', head.decode("utf-8"))
+        if not name:
+            raise ValueError("a part has no name")
+        if b"filename=" in head:
+            files.append(data)
+        else:
+            form[name[1]] = data.decode("utf-8")
+    form.files = files
+    return form
 
 
 def problem(title, text):
@@ -93,15 +122,15 @@ def make_server(app, host, port):
     class Handler(BaseHTTPRequestHandler):
         timeout = 30
 
-        def reply(self, status, body, ctype="text/html", where=None):
+        def reply(self, status, body, ctype="text/html", where=None, keep=False):
             if dev and ctype == "text/html":
                 body += f'<script src="/dev.js" data-run="{RUN}"></script>'
             body = body.encode("utf-8") if isinstance(body, str) else body
             self.send_response(status)
             if where:
                 self.send_header("Location", where)
-            for k, v in (("Content-Type", ctype + "; charset=utf-8"), ("Content-Length", len(body)),
-                         ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+            for k, v in (("Content-Type", ctype if ctype.startswith("image/") else ctype + "; charset=utf-8"), ("Content-Length", len(body)),
+                         ("Cache-Control", "private, max-age=31536000, immutable" if keep else "no-store"), ("X-Content-Type-Options", "nosniff"),
                          ("X-Frame-Options", "DENY")):
                 self.send_header(k, str(v))
             self.end_headers()
@@ -117,6 +146,15 @@ def make_server(app, host, port):
                 return self.reply(200, (HERE / "dev.js").read_bytes(), "text/javascript")
             if method == "GET" and path in STATIC:
                 return self.reply(200, (HERE / path[1:]).read_bytes(), STATIC[path])
+            if method == "GET" and path.startswith("/photo/"):
+                name = Q.PHOTO_NAME.fullmatch(path[7:])
+                try:
+                    data = (Q.folder(app) / name[0]).read_bytes() if name else None
+                except FileNotFoundError:
+                    data = None
+                if data is None:
+                    return self.reply(404, "This photo is not in the photos folder.", "text/plain")
+                return self.reply(200, data, "image/" + name[1].replace("jpg", "jpeg"), keep=True)
             form = {}
             if method == "POST":
                 origin = self.headers.get("Origin")
@@ -124,9 +162,10 @@ def make_server(app, host, port):
                     return self.reply(403, "Blocked: this form came from another site.", "text/plain")
                 try:
                     size = int(self.headers.get("Content-Length", 0))
-                    if not 0 <= size <= 1_000_000:
+                    ctype = self.headers.get("Content-Type", "")
+                    if not 0 <= size <= (MAX_UPLOAD if ctype.startswith("multipart/") else MAX_TEXT):
                         return self.reply(413, "That is too much text to save at once.", "text/plain")
-                    form = dict(parse_qsl(self.rfile.read(size).decode("utf-8"), keep_blank_values=True, errors="strict"))
+                    form = read_form(self.rfile.read(size), ctype)
                 except ValueError:
                     return self.reply(400, "The form could not be read as UTF-8 text.", "text/plain")
             try:

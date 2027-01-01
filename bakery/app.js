@@ -40,8 +40,9 @@ document.addEventListener("click", e => {
 let queue = Promise.resolve();
 function saveRow(tr, what) {
   const box = tr.querySelector("[data-save=done]"), weight = tr.querySelector("[data-save=actual]");
-  const form = new URLSearchParams({what, done: box.checked ? "1" : "0"});
-  if (tr.dataset.task) form.set("task", tr.dataset.task);
+  const form = new URLSearchParams({what, done: !box || box.checked ? "1" : "0"});
+  if (tr.dataset.field) { form.set("field", tr.dataset.field); form.set("key", tr.dataset.key); }
+  else if (tr.dataset.task) form.set("task", tr.dataset.task);
   else { form.set("batch", tr.dataset.batch); form.set("item", tr.dataset.item); }
   if (weight) form.set("actual", weight.value);
   const sent = weight && weight.value;
@@ -87,8 +88,52 @@ document.addEventListener("change", e => {
   if (what) saveRow(e.target.closest("tr"), what);
 });
 document.addEventListener("keydown", e => {  // Enter moves to the next weight
-  if (e.key !== "Enter" || e.target.dataset.save !== "actual") return;
+  if (e.key !== "Enter" || e.target.dataset.save !== "actual" || e.target.tagName === "TEXTAREA") return;
   const all = [...document.querySelectorAll("[data-save=actual]")];
   const next = all[all.indexOf(e.target) + 1];
   next ? next.focus() : e.target.blur();
 });
+
+// Loaf photos: shrink each one before sending. This also drops the place where it was taken.
+async function shrink(file) {
+  try {
+    const bmp = await createImageBitmap(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise(ok => c.toBlob(ok, "image/jpeg", 0.88));
+    if (blob) return new File([blob], "loaf.jpg", {type: "image/jpeg"});
+  } catch { /* this browser cannot open the file; the app checks it instead */ }
+  return file;
+}
+document.addEventListener("change", async e => {
+  if (!("photo" in e.target.dataset)) return;
+  const picker = e.target.closest(".picker"), real = picker.querySelector("[name=photo]");
+  const save = e.target.form.querySelector("button:not([type=button])"), picked = [...e.target.files];
+  e.target.value = "";  // so the same photo can be picked again after it was removed
+  dirty = true;
+  save.disabled = true;
+  const all = new DataTransfer();
+  const fresh = [];
+  for (const f of picked) fresh.push(await shrink(f));
+  for (const f of [...real.files, ...fresh]) all.items.add(f);
+  real.files = all.files;
+  save.disabled = false;
+  showPicked(picker, real);
+});
+function showPicked(picker, real) {
+  picker.querySelector(".photos").replaceChildren(...[...real.files].map((f, i) => {
+    const fig = document.createElement("figure"), img = document.createElement("img"), b = document.createElement("button");
+    img.src = URL.createObjectURL(f); img.alt = `Photo ${i + 1}, not saved yet`;
+    img.onload = () => URL.revokeObjectURL(img.src);
+    b.type = "button"; b.className = "quiet"; b.textContent = "Remove";
+    b.onclick = () => {
+      const left = new DataTransfer();
+      [...real.files].forEach((x, n) => { if (n !== i) left.items.add(x); });
+      real.files = left.files;
+      showPicked(picker, real);
+    };
+    fig.append(img, b);
+    return fig;
+  }));
+}

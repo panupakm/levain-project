@@ -18,12 +18,28 @@ def e(v):
     return escape(str(v), quote=True)
 
 
-def page(title, body):
+def crumbs_for(cyc, *rest):
+    """Cycles > this cycle > rest. rest: a label, or a label followed by its address inside the cycle."""
+    here = f"/cycle/{cyc['id']}"
+    out, rest = [("Cycles", "/"), (dates(cyc), here)], list(rest)
+    while len(rest) > 1:
+        out.append((rest.pop(0), f"{here}/{rest.pop(0)}"))
+    return out + [(x, None) for x in rest]
+
+
+def trail(crumbs):
+    if not crumbs:
+        return ""
+    items = "".join(f'<li><a href="{href}">{e(label)}</a>' if href else f'<li aria-current="page">{e(label)}' for label, href in crumbs)
+    return f'<div class="noprint" role="navigation" aria-label="Breadcrumb"><ol class="crumbs">{items}</ol></div>'
+
+
+def page(title, body, crumbs=()):
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)}</title>
 <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
 <nav><a href="/">Cycles</a><a href="/history/country">History</a><a href="/recipes/country">Recipes</a><a href="/durations">Durations</a><a href="/backup">Backup</a></nav>
-<main>{body}</main></html>"""
+<main>{trail(crumbs)}{body}</main></html>"""
 
 
 def flag(text):
@@ -59,9 +75,10 @@ def style_tabs(base, style):
 def home(app, con, args, form, err):
     rows = ""
     for c in con.execute("SELECT * FROM bake_cycle ORDER BY bake_date DESC").fetchall():
-        done = sum(R.load(con, c["id"], s)["status"] == "complete" for s in STYLE_NAME)
+        loaves = sum(b["loaves"] for b in R.batches(con, c["id"]))
+        checked = con.execute("SELECT COUNT(*) FROM quality_check WHERE bake_cycle_id=?", (c["id"],)).fetchone()[0]
         rows += (f'<div class="row"><a href="/cycle/{c["id"]}">{e(dates(c))}</a>'
-                 f'<span class="dim">{done} of 4 styles fully logged</span></div>')
+                 f'<span class="dim">{f"{loaves} loaves" if loaves else "No plan yet"}{f", {checked} checked" if checked else ""}</span></div>')
     return page("Cycles", f"""<h1>Bake cycles</h1>{flag(err)}{rows or '<p>No cycles yet. Add the Saturday you bake.</p>'}
 <h2>Add a cycle</h2><form method="post"><div class="row"><label for="d">Bake Saturday</label>
 <input id="d" type="date" name="bake_date" required value="{e(form.get('bake_date', R.suggest_date()))}"><button>Add cycle</button></div></form>
@@ -76,16 +93,18 @@ def cycle_page(app, con, args, form, err):
     c = get_cycle(con, args[0])
     cid = c["id"]
     plan = {b["batch_no"]: b for b in R.batches(con, cid)}
-    logs = ""
-    for s, name in STYLE_NAME.items():
-        st = R.load(con, cid, s)
-        u = st["unaccounted"]
-        logs += (f'<div class="row"><a href="/cycle/{cid}/log/{s}">{e(name)}</a>'
+    past, logs = R.is_past(c), ""
+    for key in R.keys(con, cid):  # while a bake is on, all of this is entered on the sheets
+        st = R.load(con, c, key)
+        if not past and st["batch"]:
+            continue
+        u, name = st["unaccounted"], STYLE_NAME[st["style"]] + (f", container {st['batch']}" if st["batch"] else ", not in the plan")
+        logs += (f'<div class="row"><a href="/cycle/{cid}/record/{key}">{e(name)}</a>'
                  f'<span class="{"tag" if st["status"] == "partial" else "dim"}">{st["status"].capitalize()}</span>'
                  + (f'<span class="tag">{u} unaccounted</span>' if u else "") + "</div>")
-    if R.is_past(c):
+    if past and plan:
         planner = "".join(f'<div class="row"><span>Container {n}</span><span>{e(STYLE_NAME[b["style"]])}, {b["loaves"]} loaves</span></div>'
-                          for n, b in plan.items()) or "<p>No plan was entered.</p>"
+                          for n, b in plan.items())
     else:
         planner = '<form method="post">'
         for n in range(1, 5):
@@ -101,12 +120,13 @@ def cycle_page(app, con, args, form, err):
     total = sum(b["loaves"] for b in plan.values())
     over = flag(f"{total} loaves planned. That is more than 24 to sell plus 2 for home.") if total > 26 else ""
     links = (f'<p><a class="button" href="/cycle/{cid}/prep">Preparation sheet</a> '
+             f'<a class="button quiet" href="/cycle/{cid}/quality">Quality check</a> '
              f'<a class="button quiet" href="/cycle/{cid}/schedule">Friday schedule</a></p>') if plan else ""
-    log_part = f"<h2>Bake log</h2>{logs}"
+    log_part = f"<h2>What was recorded</h2>{logs}" if logs else ""
     plan_part = (f'<h2>Plan: {total} loaves</h2><p class="dim">Enter the style and loaves for each container, in mixing order. '
                  f"One style per container, up to 8 loaves.</p>{over}{planner}")
     return page(dates(c), f"""<h1>{e(dates(c))}</h1>{flag(err)}
-{links}{log_part + plan_part if plan else plan_part + log_part}""")
+{links}{log_part + plan_part if plan else plan_part + log_part}""", [("Cycles", "/"), (dates(c), None)])
 
 
 def cycle_post(app, con, args, form):
@@ -128,7 +148,7 @@ def schedule_page(app, con, args, form, err):
                    {k: r["minutes"] for k, r in stages(con).items()}, c["mix_start"])
     if not rows:
         return page("Friday schedule", '<h1>Friday schedule</h1><p>Nothing is planned yet. '
-                    f'<a href="/cycle/{c["id"]}">Choose a style for each container</a> first.</p>')
+                    f'<a href="/cycle/{c["id"]}">Choose a style for each container</a> first.</p>', crumbs_for(c, "Friday schedule"))
     end = S.finish(rows)
     body = "".join(f'<tr><td>{"" if r["known"] else "~"}{S.clock(r["start"])}–{S.clock(r["end"])}<td>B{r["batch"]}'
                    f'<td>{e(STYLE_NAME[r["style"]])}<td>{r["step"]}. {e(r["action"])}</tr>' for r in rows)
@@ -138,7 +158,12 @@ def schedule_page(app, con, args, form, err):
 <table class="times"><thead><tr><th>Time<th>Batch<th>Style<th>Step</thead><tbody>{body}</tbody></table>{guess}
 <div class="noprint"><p><button data-print="1">Print</button> <button class="quiet" data-copy="txt">Copy as text</button></p>
 <textarea id="txt" readonly rows="6" aria-label="Schedule as plain text">{e(S.plain_text(rows, c["bake_date"], STYLE_NAME))}</textarea>
-<p><a href="/durations">Change durations</a> or <a href="/cycle/{c['id']}">change the plan</a></p></div>""")
+<p><a href="/durations">Change durations</a> or <a href="/cycle/{c['id']}">change the plan</a></p></div>""", crumbs_for(c, "Friday schedule"))
+
+
+BAKE_DAY = {"preheat_minutes": ("Preheat, minutes", 0, 600), "top_c": ("Preheat top deck, °C", 0, 400),
+            "bottom_c": ("Preheat bottom deck, °C", 0, 400), "load_loaves": ("Loaves in each load", 1, 28),
+            "load_minutes": ("One load, fridge to out of the oven, minutes", 1, 600)}
 
 
 def durations_page(app, con, args, form, err):
@@ -148,12 +173,15 @@ def durations_page(app, con, args, form, err):
         rows += (f'<div class="row"><label for="{k}">{e(label)}{"" if known else " <span class=dim>(placeholder)</span>"}</label>'
                  f'<input id="{k}" type="number" min="0" max="600" name="{k}" required value="{e(form.get(k, saved[k]["minutes"]))}">'
                  f'<label><input type="checkbox" name="e_{k}"{" checked" if est else ""}> Estimate</label></div>')
+    s = con.execute("SELECT * FROM bake_setting").fetchone()
+    oven = "".join(f'<div class="row"><label for="{k}">{e(label)}</label><input id="{k}" type="number" min="{lo}" max="{hi}" name="{k}" '
+                   f'required value="{e(form.get(k, s[k]))}"></div>' for k, (label, lo, hi) in BAKE_DAY.items())
     end = S.finish(S.build(dict(enumerate(STYLE_NAME, 1)), {k: r["minutes"] for k, r in saved.items()}))
     return page("Durations", f"""<h1>Durations in minutes</h1>{flag(err)}
 <p>With four batches from 18:00, the last dough is in the fridge at <strong>{S.clock(end)}</strong>.</p>
 {flag("This finishes after 02:30.") if end > S.LATEST else ""}
 <p class="dim">Clear Estimate once you have timed a step. Placeholders were not in the requirements.</p>
-<form method="post">{rows}<div class="save"><button>Save and recalculate</button></div></form>""")
+<form method="post">{rows}<h2>Bake day</h2>{oven}<div class="save"><button>Save and recalculate</button></div></form>""")
 
 
 def durations_post(app, con, args, form):
@@ -163,10 +191,15 @@ def durations_post(app, con, args, form):
             raise BookError(f"{label}: enter the minutes.")
         con.execute("UPDATE stage_duration SET minutes=?, is_estimate=?, updated_at=? "
                     "WHERE stage=? AND (minutes!=? OR is_estimate!=?)", (v, est, db.now().isoformat(), k, v, est))
+    for k, (label, lo, hi) in BAKE_DAY.items():
+        v = R.parse(k, form.get(k, ""), "int", lo, hi, label)
+        if v is None:
+            raise BookError(f"{label}: enter a number.")
+        con.execute(f"UPDATE bake_setting SET {k}=?", (v,))
     return "/durations"
 
 
-# ---- R1 bake log ----
+# ---- R1 bake record of one container ----
 
 GROUPS = [("Loaves", ["loaves_good", "loaves_reject", "sold", "kept_home"]),
           ("Scores", ["crust_score", "crumb_score", "overall_score"]),
@@ -194,11 +227,18 @@ def field_row(f, style, value, seen):
             f'inputmode="{"decimal" if kind == "real" else "numeric"}" name="{f}" value="{v}"></div>')
 
 
-def log_page(app, con, args, form, err):
-    c, style = get_cycle(con, args[0]), args[1]
-    need_style(style)
-    cid, past, st = c["id"], R.is_past(c), R.load(con, c["id"], style)
-    here = f"/cycle/{cid}/log/{style}"
+def get_record(con, c, key):
+    st = R.load(con, c, key)
+    if not st:
+        raise NotFound
+    return st
+
+
+def record_page(app, con, args, form, err):
+    c, key = get_cycle(con, args[0]), args[1]
+    st = get_record(con, c, key)
+    cid, past, style = c["id"], R.is_past(c), st["style"]
+    here = f"/cycle/{cid}/record/{key}"
     u = st["unaccounted"]
     if u is None:
         recon = '<p class="dim">Unaccounted: enter good loaves, sold and kept at home to see it.</p>'
@@ -211,12 +251,12 @@ def log_page(app, con, args, form, err):
         status = (f'<p class="tag">Partial record, {len(st["missing"])} blank</p><details><summary>Still blank</summary>'
                   f'{e(", ".join(R.label(f, style) for f in st["missing"]))}</details>')
     fill = ""
-    for s in STYLE_NAME:
-        cur = R.load(con, cid, s)["current"]
-        vals = {f: R.show(f, cur[f]) for f in SHARED if cur[f] is not None}
-        if s != style and vals:
+    for k in R.keys(con, cid):
+        other = R.load(con, c, k)
+        vals = {f: R.show(f, other["current"][f]) for f in SHARED if other["current"][f] is not None}
+        if k != key and vals:
             fill = (f'<p><button type="button" class="quiet" data-fill="{e(json.dumps(vals))}">'
-                    f'Copy oven, room and levain values from {e(STYLE_NAME[s])}</button></p>')
+                    f'Copy oven, room and levain values from {e(STYLE_NAME[other["style"]])}</button></p>')
             break
     shown, editable, body = R.fields_for(style), False, ""
     for title, names in GROUPS:
@@ -228,6 +268,8 @@ def log_page(app, con, args, form, err):
                        if cur != st["original"][f] else "")
                 body += (f'<div class="row"><span>{e(R.label(f, style))}</span><span class="text">{e(val)}{was}</span>'
                          f'<a href="{here}/correct/{f}">Correct</a></div>')
+            elif f in st["derived"]:
+                body += f'<div class="row"><span>{e(R.label(f, style))}</span><span>{e(val)} <small class="dim">from the sheets</small></span></div>'
             else:
                 editable = True
                 body += field_row(f, style, form.get(f, val), form.get("o_" + f, val))
@@ -235,27 +277,29 @@ def log_page(app, con, args, form, err):
         f'<p class="text"><strong>{e(R.label(n["field"], style))}</strong>: '
         f'{e(R.show(n["field"], R.typed(n["field"], n["old_value"])) or "blank")} → {e(R.show(n["field"], R.typed(n["field"], n["new_value"])))}. '
         f'{e(n["note"])} <span class="dim">{e(n["noted_at"][:16].replace("T", " "))}</span></p>' for n in st["notes"])
-    plan = (st["record"]["loaves_planned"] if st["record"] else R.planned(con, cid, style)[1])
-    return page(f"{STYLE_NAME[style]} log", f"""<h1>{e(STYLE_NAME[style])}</h1>
-<p class="dim"><a href="/cycle/{cid}">{e(dates(c))}</a>, {f'{plan} loaves planned' if plan else 'not in the plan'}</p>{style_tabs(f"/cycle/{cid}/log", style)}
+    plan = f"{st['loaves']} loaves planned" if st["batch"] else "not in the plan"
+    name = STYLE_NAME[style] + (f", container {st['batch']}" if st["batch"] else "")
+    return page(name, f"""<h1>{e(name)}</h1>
+<p class="dim">{plan}. Step times are when each step was finished.</p>
 {flag(err)}{status}{recon}{'<p class="dim">Past bake: recorded values can only be corrected with a note.</p>' if past else ''}
-<form method="post" data-log>{fill if editable else ''}{body}{'<div class="save"><button>Save log</button></div>' if editable else ''}</form>
-{'<h2>Change history</h2>' + notes if notes else ''}<p><a href="/history/{style}">Compare the last three bakes</a></p>""")
+<form method="post" data-log>{fill if editable else ''}{body}{'<div class="save"><button>Save</button></div>' if editable else ''}</form>
+{'<h2>Change history</h2>' + notes if notes else ''}<p><a href="/history/{style}">Compare the last three bakes</a></p>""", crumbs_for(c, name))
 
 
-def log_post(app, con, args, form):
+def record_post(app, con, args, form):
     c = get_cycle(con, args[0])
-    need_style(args[1])
+    get_record(con, c, args[1])
     R.save(con, c, args[1], form)
-    return f"/cycle/{c['id']}/log/{args[1]}"
+    return f"/cycle/{c['id']}/record/{args[1]}"
 
 
 def correct_page(app, con, args, form, err):
-    c, style, f = get_cycle(con, args[0]), args[1], args[2]
-    need_style(style)
+    c, key, f = get_cycle(con, args[0]), args[1], args[2]
+    st = get_record(con, c, key)
+    style = st["style"]
     if f not in R.fields_for(style):
         raise NotFound
-    cur = R.show(f, R.load(con, c["id"], style)["current"][f])
+    cur = R.show(f, st["current"][f])
     kind, val = R.FIELDS[f][1], e(form.get("value", cur))
     box = (f'<textarea id="v" name="value" required>\n{val}</textarea>' if kind == "text" else
            f'<input id="v" name="value" required type="{"time" if kind == "time" else "text"}" value="{val}">')
@@ -263,16 +307,17 @@ def correct_page(app, con, args, form, err):
 <p class="text">Recorded value: <strong>{e(cur)}</strong>. It stays visible in the change history.</p>
 <form method="post"><p><label for="v">Corrected value</label><br>{box}</p>
 <p><label for="n">Why it changed</label><textarea id="n" name="note" required>{e(form.get("note", ""))}</textarea></p>
-<button>Add correction</button> <a href="/cycle/{c['id']}/log/{style}">Cancel</a></form>""")
+<button>Add correction</button> <a href="/cycle/{c['id']}/record/{key}">Cancel</a></form>""",
+                crumbs_for(c, STYLE_NAME[style] + (f", container {st['batch']}" if st["batch"] else ""), f"record/{key}", "Correct a value"))
 
 
 def correct_post(app, con, args, form):
     c = get_cycle(con, args[0])
-    need_style(args[1])
+    get_record(con, c, args[1])
     if not R.is_past(c):
-        raise BookError("This bake is not past yet. Change the value on the log itself.")
+        raise BookError("This bake is not past yet. Change the value where it was entered.")
     R.correct(con, c, args[1], args[2], form.get("value", ""), form.get("note", ""))
-    return f"/cycle/{c['id']}/log/{args[1]}"
+    return f"/cycle/{c['id']}/record/{args[1]}"
 
 
 def history_page(app, con, args, form, err):
@@ -281,11 +326,17 @@ def history_page(app, con, args, form, err):
     bakes, tabs = R.history(con, style), style_tabs("/history", style)
     if not bakes:
         return page("History", f"<h1>History</h1>{tabs}<p>No {e(STYLE_NAME[style])} bake has been logged yet.</p>")
-    head = "".join(f'<th><a href="/cycle/{b["cycle"]["id"]}/log/{style}">{e(b["cycle"]["bake_date"])}</a>'
+    head = "".join(f'<th><a href="/cycle/{b["cycle"]["id"]}/record/{b["key"]}">{e(b["cycle"]["bake_date"])}</a>{"<br>Container %d" % b["batch"] if b["batch"] else ""}'
                    f'{"<br><span class=tag>Partial</span>" if b["status"] == "partial" else ""}' for b in bakes)
     lost = "".join("<td>–" if b["unaccounted"] is None else
                    f'<td{" class=tag" if b["unaccounted"] else ""}>{b["unaccounted"]}' for b in bakes)
-    rows = ""
+    from .quality import checks, gallery
+    seen = [[q for q in checks(con, b["cycle"]["id"]) if (q["batch_no"], q["style"]) == (b["batch"], style)] for b in bakes]
+    rows = "<tr><th scope=row>Photos" + "".join(
+        "<td>" + (gallery([p for q in s for p in q["photos"]], f'{STYLE_NAME[style]} {b["cycle"]["bake_date"]}') or "–")
+        for s, b in zip(seen, bakes))
+    rows += "<tr><th scope=row>Quality notes" + "".join(
+        '<td class="text">' + (e("\n\n".join(q["notes"] for q in s if q["notes"])) or "–") for s in seen)
     for f in R.fields_for(style):
         rows += f"<tr><th scope=row>{e(R.label(f, style))}"
         for b in bakes:
@@ -294,7 +345,7 @@ def history_page(app, con, args, form, err):
                 rows += f'<small>{e(b["delta"][f])}</small>'
             if b["current"][f] != b["original"][f]:
                 rows += f'<small>was {e(R.show(f, b["original"][f]))}</small>'
-    return page("History", f"""<h1>History</h1>{tabs}<p class="dim">Newest first. The smaller figure is the change from the bake before it.</p>
+    return page("History", f"""<h1>History</h1>{tabs}<p class="dim">Newest first. The smaller figure is the change from the column to its right.</p>
 <div class="scroll"><table><thead><tr><th>{head}</thead><tbody><tr><th scope=row>Unaccounted{lost}{rows}</tbody></table></div>""")
 
 
@@ -314,7 +365,8 @@ def backup_page(app, con, args, form, err):
     return page("Backup", f"""<h1>Backup</h1>{flag(err)}
 <p>A copy is written after midnight for each day you use the app, and when you stop it. The last {KEEP} days are kept.</p>
 <form method="post"><button>Back up now</button></form><h2>Copies</h2>{rows or '<p>No copies yet.</p>'}
-<p class="dim text">Stored in {e(app.backups.dir)}. They are on the same disk as the book, so copy the folder elsewhere from time to time.</p>""")
+<p class="dim text">Stored in {e(app.backups.dir)}. They are on the same disk as the book, so copy the folder elsewhere from time to time.</p>
+<p class="dim text">Loaf photos are not inside these copies. They stay in {e(app.book.parent / "photos")}; copy that folder too.</p>""")
 
 
 def backup_post(app, con, args, form):
@@ -330,7 +382,7 @@ def restore_page(app, con, args, form, err):
 {count_table([("Current book", db.counts(app.book)), ("This copy", db.counts(p))])}
 <p>The current book is saved as a “before-restore” copy first.</p>
 <form method="post"><p><label><input type="checkbox" name="sure" value="yes" required> Replace the current book with this copy</label></p>
-<button>Replace book</button> <a href="/backup">Cancel</a></form>""")
+<button>Replace book</button> <a href="/backup">Cancel</a></form>""", [("Backup", "/backup"), ("Restore", None)])
 
 
 def restore_post(app, con, args, form):
@@ -343,4 +395,4 @@ def restore_post(app, con, args, form):
 
 def restored_page(app, con, args, form, err):
     return page("Book replaced", "<h1>Book replaced</h1><p>These are the counts in the book now.</p>"
-                + count_table([("Current book", db.counts(app.book))]) + '<p><a class="button" href="/">Open the cycles</a></p>')
+                + count_table([("Current book", db.counts(app.book))]) + '<p><a class="button" href="/">Open the cycles</a></p>', [("Backup", "/backup"), ("Book replaced", None)])

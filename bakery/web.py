@@ -13,7 +13,8 @@ from . import db, order_screens as Z, packing_screens as K, prep_screens as W, q
 from .db import BookError
 
 HERE = Path(__file__).parent
-STATIC = {"/style.css": "text/css", "/app.js": "text/javascript"}
+STATIC = {"/style.css": "text/css", "/app.js": "text/javascript",
+          **{f"/fonts/b{w}.woff2": "font/woff2" for w in (500, 600, 700)}}
 CYCLE, STYLE = r"/cycle/(\d{1,9})", r"([a-z]+)"
 ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (r"/", V.home, V.home_post),
@@ -37,6 +38,7 @@ ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (CYCLE + "/schedule", V.schedule_page, None),
     (CYCLE + "/prep", W.prep_page, None),
     (CYCLE + "/prep/([a-z]+)", W.prep_page, W.prep_post),
+    (CYCLE + "/prep/(dough)/(weigh|steps|print)", W.prep_page, W.prep_post),
     (r"/recipes/(starter)", W.starter_page, W.starter_post),
     (f"/recipes/{STYLE}", W.recipe_page, W.recipe_post),
     (CYCLE + "/quality", Q.quality_page, Q.quality_post),
@@ -145,7 +147,7 @@ def make_server(app, host, port):
             self.send_response(status)
             if where:
                 self.send_header("Location", where)
-            for k, v in (("Content-Type", ctype if ctype.startswith("image/") else ctype + "; charset=utf-8"), ("Content-Length", len(body)),
+            for k, v in (("Content-Type", ctype if ctype.startswith(("image/", "font/")) else ctype + "; charset=utf-8"), ("Content-Length", len(body)),
                          ("Cache-Control", "private, max-age=31536000, immutable" if keep else "no-store"), ("X-Content-Type-Options", "nosniff"),
                          ("X-Frame-Options", "DENY")):
                 self.send_header(k, str(v))
@@ -161,7 +163,7 @@ def make_server(app, host, port):
             if dev and method == "GET" and path == "/dev.js":
                 return self.reply(200, (HERE / "dev.js").read_bytes(), "text/javascript")
             if method == "GET" and path in STATIC:
-                return self.reply(200, (HERE / path[1:]).read_bytes(), STATIC[path])
+                return self.reply(200, (HERE / path[1:]).read_bytes(), STATIC[path], keep=path.startswith("/fonts/"))
             if method == "GET" and path.startswith("/photo/"):
                 name = Q.PHOTO_NAME.fullmatch(path[7:])
                 try:

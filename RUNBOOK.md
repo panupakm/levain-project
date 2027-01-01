@@ -38,11 +38,14 @@ If a page has typed text, it shows a Refresh button instead of reloading. Change
 
 ### Dough day steps
 
-1. Each container has its own list of steps. Press **Done** when a step is finished. The time is recorded, and the
-   container's next steps move: next start = real finish + the planned wait.
-2. Ticked late? Type the real time under **Finished**, such as 1905. Clear it to undo the step.
-3. If two containers fall due together, the one due first goes first and the other follows it.
-4. **Next up** shows what comes next in every container. A warning appears if the last dough passes 02:30.
+1. The Dough day has three tabs. **Now** shows one job with one **Done** button, the next three jobs, the whole night and the
+   tasks to do alongside. **Weigh** has the weights. **All steps** has every step for each container.
+2. Press **Done** when the job is finished. The time is recorded, and the container's next steps move: next start = real
+   finish + the planned wait. **Undo** shows for 8 seconds and puts back exactly what was there.
+3. Finished earlier? Use **Finished at another time** on Now, or type the time under **Finished** in All steps, such as 1905.
+   Clear it there to undo an older step. If two containers fall due together, the one due first goes first.
+4. "Not saved" keeps the job on screen and shows when you pressed Done. If another phone already finished the step, the first
+   time is kept. A warning appears if the last dough passes 02:30.
 5. Walnut, pecan and sesame for multi-grain are weighed and baked on the Dough day. Each multi-grain container has its
    own baking task, due before its Inclusions step. That time moves with the steps.
 6. Waits and working times come from the **Durations** page. The original Friday plan stays as it was.

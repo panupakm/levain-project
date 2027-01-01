@@ -222,6 +222,7 @@ def steps(con, cyc):
         out.append({"key": step_key(*k), "batch": r["batch"], "style": r["style"], "step": r["step"],
                     "name": f"{r['step']}. {r['action']}",
                     "text": f"Container {r['batch']}, {STYLE_NAME[r['style']]}: {r['step']}. {r['action']}",
+                    "action": r["action"], "mark": mark, "done_min": done.get(k), "takes": r["end"] - r["start"],
                     "when": f"done {S.clock(done[k])}" if k in done else when, "due": when, "start": start, "end": end,
                     "late": late, "plan": S.clock(r["end"] if k in done else r["start"]),
                     "at": S.clock(done[k]) if k in done else "", "done": k in done})
@@ -231,12 +232,12 @@ def steps(con, cyc):
 def step_summary(con, cyc):
     """What to do next in each container, and when the last dough reaches the fridge."""
     rows, done = _plan_and_done(con, cyc)
-    todo = [x for x in steps(con, cyc) if x["start"] is not None]
+    todo = sorted((x for x in steps(con, cyc) if x["start"] is not None), key=lambda x: (x["start"], x["step"]))
     nxt = {}
     for x in todo:
         nxt.setdefault(x["batch"], x)
     ends = [x["end"] for x in todo] + list(done.values())
-    return {"next": list(nxt.values()), "finish": max(ends, default=None), "planned": S.finish(rows)}
+    return {"next": list(nxt.values()), "todo": todo, "finish": max(ends, default=None), "planned": S.finish(rows)}
 
 
 def set_step(con, cyc, key, what, text, tick):
@@ -255,9 +256,12 @@ def set_step(con, cyc, key, what, text, tick):
             return  # a repeated tick keeps the first time
         text = f"{db.now():%H:%M}"
     at = clock_text(text)
+    since = int((db.now() - _midnight(cyc)).total_seconds() // 60)
     # The session crosses midnight, so take the day that puts this clock time closest to when it was due.
     near = S.project(rows, {a: b for a, b in done.items() if a != k}).get(k, (row["start"], row["end"]))[1]
     at = min((at + d * 1440 for d in (-1, 0, 1, 2)), key=lambda v: abs(v - near))
+    if what != "actual" and since >= 0:
+        at = since  # Done means now, however late it is
     when = _midnight(cyc) + timedelta(minutes=at)
     if what == "actual" and db.now() >= _midnight(cyc) and when > db.now():
         raise BookError(f"{S.clock(at)} has not happened yet. Enter when the step was finished.")
@@ -267,6 +271,14 @@ def set_step(con, cyc, key, what, text, tick):
             raise BookError(f"Step {step} of this container was done at {S.clock(other)}, so step {k[1]} cannot be "
                             f"done {side} that, at {S.clock(at)}. Type the right time.")
     con.execute("INSERT OR REPLACE INTO prep_task VALUES (?,?,?)", (cyc["id"], key, when.isoformat()))
+
+
+def undo_step(con, cyc, key, stamp):
+    """Take back a step saved a moment ago, but only if nobody has changed it since."""
+    _open(cyc)
+    if not stamp or saved_tasks(con, cyc).get(key) != stamp:
+        raise BookError("This step was changed on another screen, so nothing was undone. Check it under All steps.")
+    con.execute("DELETE FROM prep_task WHERE bake_cycle_id=? AND task=?", (cyc["id"], key))
 
 
 STEP_FIELD = {1: ("mix1_at",), 2: ("mix2_at",), 4: ("fold1_at",), 5: ("fold2_at",), 6: ("lamination_at",),
@@ -405,7 +417,7 @@ def tasks(con, cyc):
 
     s = None if R.is_past(cyc) else starter(con, cyc)  # a past sheet shows only what was recorded
     ready = f": have at least {show(s['levain'])} g ready for the stiff starter" if s else ""
-    make = f": {show(s['total'])} g, weights below" if s else ""
+    make = f": {show(s['total'])} g" if s else ""
     rows = steps(con, cyc)
     return {"prep": {"before": [], "after": []},
             "dough": {"before": [t("levain_refresh", f"Refresh the levain{ready}"),

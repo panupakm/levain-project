@@ -27,12 +27,8 @@ document.addEventListener("click", e => {
     // execCommand also works over plain http on the phone, where navigator.clipboard is absent.
     b.textContent = document.execCommand("copy") ? "Copied" : "Selected: copy it now";
   }
-  if (b.dataset.tick) {
-    b.disabled = true;
-    const tr = document.getElementById(b.dataset.tick);
-    tr.querySelector("[data-save=done]").checked = true;
-    saveRow(tr, "done");
-  }
+  if (b.dataset.finish === "1") finish(b);
+  if (b.dataset.finish === "other") askTime();
   if (b.dataset.print) window.print();
 });
 
@@ -57,7 +53,7 @@ function saveRow(tr, what) {
       const page = new DOMParser().parseFromString(await res.text(), "text/html");
       const row = page.getElementById(tr.id);
       if (res.ok && row) {
-        for (const id of ["days", "txt", "next"]) document.getElementById(id)?.replaceWith(page.getElementById(id));
+        for (const id of ["days", "seg", "txt", "next"]) document.getElementById(id)?.replaceWith(page.getElementById(id));
         // One finished step moves the others, so refresh them too, except a row being typed in or not saved.
         for (const old of tr.dataset.step ? document.querySelectorAll("tr[data-step], tr[data-live]") : []) {
           const fresh = page.getElementById(old.id);
@@ -82,14 +78,162 @@ function saveRow(tr, what) {
     again.onclick = () => saveRow(now, what);
     msg.append(again);
     now.cells[0].append(msg);
-    document.querySelectorAll("[data-tick]").forEach(b => { b.disabled = false; });
-    if (tr.dataset.step) now.scrollIntoView({block: "center"});  // it may have been pressed in "Next up"
   });
 }
 document.addEventListener("change", e => {
   const what = e.target.dataset.save;
   if (what) saveRow(e.target.closest("tr"), what);
 });
+// Now tab: one job. The next job appears only after the app confirms that this one is saved.
+const hhmm = m => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const mins = n => n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${n % 60} min` : ""}`;
+const nowMin = () => Math.floor((Date.now() - document.querySelector("[data-base]").dataset.base) / 60000);
+let busy = false, calm = 0, pressed = null, bar = 0;
+
+function clockTick() {  // times on the card and the "now" line, while the page stays open
+  const job = document.getElementById("job");
+  if (!job) return;
+  const now = nowMin(), lanes = document.querySelector(".lanes"), {lo, hi} = lanes.dataset;
+  lanes.style.setProperty("--now", now >= lo && now <= hi ? `${(now - lo) * 100 / (hi - lo)}%` : "-99px");
+  if (!job.dataset.key) return;
+  const wait = job.dataset.start - now, late = now - job.dataset.end, strong = document.createElement("strong");
+  if (wait <= 720) {
+    strong.textContent = job.dataset.mark + hhmm(wait > 0 ? job.dataset.start : job.dataset.end);
+    job.querySelector(".by").replaceChildren(wait > 0 ? "Starts at " : "Finish by ", strong, wait > 0 ? `, in ${mins(wait)}` : "");
+  }
+  const p = job.querySelector(".late");
+  p.hidden = document.getElementById("offlate").hidden = late <= 0;
+  document.getElementById("off").hidden = late > 0;
+  p.textContent = `${mins(Math.max(late, 0))} late`;
+}
+
+// Returns {set} once saved, or {problem}. Throws nothing.
+function send(fields) {
+  const one = queue.then(async () => {
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 12000);
+    try {
+      const res = await fetch(document.getElementById("sheet").dataset.url,
+        {method: "POST", body: new URLSearchParams({now: "1", ...fields}), signal: stop.signal});
+      const page = new DOMParser().parseFromString(await res.text(), "text/html");
+      if (!res.ok || !page.getElementById("now"))
+        return {problem: "Not saved. " + (page.querySelector(".flag[role=alert]")?.textContent || "Reload the page and try again.")};
+      showNow(page);
+      return {set: new URL(res.url).searchParams.get("set")};
+    } catch { return {problem: "Not saved. Is the app still running?"}; }
+    finally { clearTimeout(timer); }
+  });
+  queue = one.then(() => {});
+  return one;
+}
+
+function showNow(page) {
+  for (const id of ["days", "seg", "txt", "now", "night"]) document.getElementById(id)?.replaceWith(page.getElementById(id));
+  for (const old of document.querySelectorAll("tr[data-live]")) {
+    const fresh = page.getElementById(old.id);
+    if (fresh && !old.querySelector("[data-failed]")) old.replaceWith(fresh);
+  }
+  pressed = null;
+  calm = Date.now() + 700;  // a double tap must not finish the next job too
+  dirty = !!document.querySelector("[data-failed]");
+  clockTick();
+}
+
+async function finish(b) {
+  if (busy || Date.now() < calm) return;
+  const job = document.getElementById("job"), {key, name} = job.dataset, oops = job.querySelector(".oops");
+  busy = dirty = true;
+  pressed ??= {key, at: nowMin()};
+  b.textContent = "Saving…";
+  document.getElementById("toast")?.setAttribute("hidden", "");
+  oops.hidden = true;
+  const {set, problem} = await send({task: key, what: "done"});
+  busy = false;
+  if (!problem) return saved(key, name, set);
+  b.textContent = "Done";
+  oops.textContent = `${problem} You pressed Done at ${hhmm(pressed.at)}. Press it again, or use “Finished at another time”.`;
+  oops.hidden = false;
+}
+
+function saved(key, name, set) {
+  document.querySelector("#job .go")?.focus({preventScroll: true});
+  if (set) toast(`${name}, ${set.slice(11, 16)}`, "Undo", () => undo(key, set));
+  else toast("This step was already saved.");
+}
+
+async function undo(key, set) {
+  toast("Undoing…", "", null, true);
+  const {problem} = await send({task: key, what: "undo", actual: set});
+  if (problem) toast(problem.replace("Not saved.", "Not undone."), "Try again", () => undo(key, set), true);
+  else toast("Undone. The times are back as they were.");
+}
+
+function toast(text, label, act, stay) {
+  clearTimeout(bar);
+  let box = document.getElementById("toast");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "toast"; box.setAttribute("role", "status");
+    document.body.append(box);
+  }
+  const span = document.createElement("span"), b = document.createElement("button");
+  span.textContent = text; b.type = "button"; b.textContent = label || "";
+  b.onclick = act;
+  box.replaceChildren(span, ...(label ? [b] : []));
+  box.hidden = false;
+  if (!stay) bar = setTimeout(() => { box.hidden = true; }, 8000);
+}
+
+function askTime() {
+  if (busy || Date.now() < calm) return;
+  const {key, name} = document.getElementById("job").dataset, now = nowMin(), dlg = document.createElement("dialog");
+  dlg.setAttribute("aria-labelledby", "dt");
+  dlg.innerHTML = `<form><h2 id="dt">When did it finish?</h2><p class="dim" id="dn"></p>
+<input id="dv" aria-labelledby="dt dn" inputmode="numeric" autocomplete="off"><div class="quick"></div>
+<p class="err" role="alert"></p><button class="main">Save</button><button type="button" class="quiet">Cancel</button></form>`;
+  dlg.querySelector("#dn").textContent = name;
+  const v = dlg.querySelector("#dv"), err = dlg.querySelector(".err"), save = dlg.querySelector(".main");
+  v.value = hhmm(pressed?.key === key ? pressed.at : now);
+  for (const back of [0, 5, 10, 15]) {
+    const q = document.createElement("button");
+    q.type = "button"; q.className = "quiet"; q.textContent = back ? `−${back} min` : "Now";
+    q.onclick = () => { v.value = hhmm((nowMin() - back + 1440) % 1440); err.textContent = ""; };
+    dlg.querySelector(".quick").append(q);
+  }
+  v.oninput = () => { err.textContent = ""; };
+  dlg.querySelector(".main + .quiet").onclick = () => dlg.close();
+  dlg.addEventListener("cancel", e => { if (busy) e.preventDefault(); });
+  dlg.onclose = () => dlg.remove();
+  dlg.querySelector("form").onsubmit = async e => {
+    e.preventDefault();
+    if (busy) return;
+    busy = save.disabled = true;
+    const {set, problem} = await send({task: key, what: "actual", actual: v.value});
+    busy = save.disabled = false;
+    if (problem) { err.textContent = problem; return; }
+    dlg.close();
+    saved(key, name, set);
+  };
+  document.body.append(dlg);
+  dlg.showModal();
+  v.select();
+}
+
+if (document.getElementById("job")) {
+  clockTick();
+  setInterval(clockTick, 15000);
+  document.addEventListener("visibilitychange", async () => {  // back from another app: another phone may have moved on
+    if (document.hidden || busy || dirty || document.querySelector("dialog")) return;
+    try {
+      const res = await fetch(location.pathname), page = new DOMParser().parseFromString(await res.text(), "text/html");
+      if (res.ok && page.getElementById("now") && !busy && !dirty && !document.querySelector("dialog")) showNow(page);
+    } catch { /* offline: the next Done says so */ }
+  });
+}
+if (location.pathname.endsWith("/print") && location.search === "?go=1") {
+  history.replaceState(null, "", location.pathname);
+  window.addEventListener("load", () => document.fonts.ready.then(() => window.print()));
+}
+
 document.addEventListener("keydown", e => {  // Enter moves to the next weight
   if (e.key !== "Enter" || e.target.dataset.save !== "actual" || e.target.tagName === "TEXTAREA") return;
   const all = [...document.querySelectorAll("[data-save=actual]")];

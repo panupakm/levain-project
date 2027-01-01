@@ -137,7 +137,7 @@ def check_table(rows, cid, past):
         if more > 0:
             pics += f'<a class="more" href="{url}" aria-label="See all {len(q["photos"])} photos">+{more}</a>'
         out += (f'<tr><th scope="row">{e(name)}<br><a href="{url}" aria-label="{"Add to" if past else "Change"} this entry, container {e(name)}">'
-                f'{"Add note or photo" if past else "Change"}</a></th>{cells}<td class="num">{weight}</td>'
+                f'{"Add note or photo" if past else "Open"}</a></th>{cells}<td class="num">{weight}</td>'
                 f'<td class="note text">{e(q["notes"] or "")}</td><td class="pics">{pics}</td></tr>')
     if not out:
         return ""
@@ -217,10 +217,11 @@ def check_page(app, con, args, form, err):
         remove = ""
     else:
         shown = form or {**q, "container": q["batch_no"], "weight": q["weight_g"]}
-        body = check_fields(con, c["id"], shown) + gallery(photos(con, q["id"]), name, remove=True)
+        body = check_fields(con, c["id"], shown) + gallery(photos(con, q["id"]), name, remove=bool(app.edit or form))
         remove = '<p><label><input type="checkbox" name="delete" value="yes"> Delete this whole entry</label></p>'
-    return page("Checked loaf", f"""<h1>{e(name)}</h1>{flag(err)}
-<form method="post" enctype="multipart/form-data" data-log="1">{body}{PHOTO_PICKER}{remove}<p><button>Save</button></p></form>""",
+    boxes = (f'<form method="post" enctype="multipart/form-data" data-log="1">{body}<!--add-->{PHOTO_PICKER}{remove}<!--/add-->'
+             '<p><button>Save</button></p></form>')
+    return page("Checked loaf", f"""<h1>{e(name)}</h1>{flag(err)}{saved_form(app, boxes, not past, form)}""",
                 crumbs_for(c, "Quality check", "quality", "Checked loaf"))
 
 

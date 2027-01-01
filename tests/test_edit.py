@@ -49,3 +49,15 @@ class Edit(WebBase):
         for path in ("/cycle/1/record/b1", "/cycle/1/quality"):
             self.assertIn('class="ro"', self.req(path)[1], path)
             self.assertNotIn('class="ro"', self.req(path + "?edit=1")[1], path)
+
+    def test_checked_loaf(self):
+        self.req("/cycle/1/quality", {"container": "1", "crust": "4", "crumb": "", "overall": "", "weight": "", "notes": "Dark base"})
+        path = re.search(r'/cycle/1/quality/\d+', self.req("/cycle/1/quality")[1])[0]
+        html = self.req(path)[1]
+        self.assertIn('class="ro"', html)
+        self.assertIn("Dark base", html)
+        self.assertNotIn("Delete this whole entry", html)
+        html = self.req(path + "?edit=1")[1]
+        self.assertNotIn('class="ro"', html)
+        self.assertIn("Delete this whole entry", html)
+        self.assertIn('type="file"', html)

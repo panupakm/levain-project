@@ -166,7 +166,7 @@ html{scroll-padding-bottom:calc(var(--nav) + 16px)}
 .ro input[type=number]{-moz-appearance:textfield}.ro input::-webkit-inner-spin-button,.ro input::-webkit-calendar-picker-indicator{display:none}
 .ro textarea{field-sizing:content;resize:none}.ro .cal .day:has(:disabled){opacity:1}
 .edit{min-height:44px;min-width:60px;padding:6px 12px;margin:4px 0 0;display:block}
-.ro .pick label:has(input:not(:checked)){display:none}.ro .pick input{display:none}
+.ro .pick label:has(input:not(:checked)){display:none}.ro .scores label:has(input:not(:checked)){display:none}.ro .pick input{display:none}
 /* A locked tick stays as clear as an open one. */
 input[type=checkbox]:disabled{appearance:none;-webkit-appearance:none;min-height:0;padding:0;border:2px solid var(--line)!important;border-radius:4px;display:inline-grid;place-content:center}
 input[type=checkbox]:disabled:checked{border-color:var(--go)!important}input[type=checkbox]:disabled:checked::before{content:"✓";color:var(--go);font-weight:700;font-size:1.25rem;line-height:1}

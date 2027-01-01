@@ -75,7 +75,7 @@ was really handed over. **Change status** on the bake's page moves it ahead by h
 
 ## Changing saved data
 
-Saved orders, customers, plans, prices, step times, recipes, the shop address, loaf counts and bake records open read-only. Press **Edit** to
+Saved orders, customers, plans, prices, step times, recipes, the shop address, checked loaves, loaf counts and bake records open read-only. Press **Edit** to
 change them, then save, or **Cancel** to leave them as they were. On the preparation and packing sheets each saved value locks by itself and its
 row gets an **Edit** button; boxes that are still empty stay open. New entries are open from the start.
 

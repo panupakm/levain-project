@@ -13,6 +13,11 @@ Needs Python 3.9 or newer. Nothing else to install, no internet.
 The book is `data/bakery.db`. **This is a new, separate book.** The app refuses to open an rc.5 book and does not
 change it. Do not copy the rc.5 file here.
 
+## Start with automatic restarts
+
+Run `python3 start.py` instead of `python app.py`. It takes the same options and restarts the app after each
+committed update. Keep the window open; Ctrl+C stops both. Never run two copies on the same book.
+
 ## Preparation sheet
 
 1. Add a cycle, enter the style and loaves for each container, **Save and show preparation**.

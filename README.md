@@ -5,6 +5,7 @@ and a preparation sheet with recipes and actual weights.
 Python 3.9 or newer, standard library only.
 
     python3 app.py            # then open http://localhost:8020
+    python3 start.py          # same, and restarts by itself after each committed update
     python3 app.py --lan      # also reachable from a phone on the same Wi-Fi; there is no login
     python3 -m unittest discover -s tests
 

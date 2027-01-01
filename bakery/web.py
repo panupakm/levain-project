@@ -1,0 +1,132 @@
+"""Small local web server. Standard library only, so there is nothing to install."""
+import ipaddress
+import re
+import threading
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
+
+from . import db, screens as V
+from .db import BookError
+
+HERE = Path(__file__).parent
+STATIC = {"/style.css": "text/css", "/app.js": "text/javascript"}
+CYCLE, STYLE = r"/cycle/(\d{1,9})", r"([a-z]+)"
+ROUTES = [(re.compile(p), get, post) for p, get, post in [
+    (r"/", V.home, V.home_post),
+    (CYCLE, V.cycle_page, V.cycle_post),
+    (CYCLE + "/schedule", V.schedule_page, None),
+    (f"{CYCLE}/log/{STYLE}", V.log_page, V.log_post),
+    (f"{CYCLE}/log/{STYLE}/correct/([a-z0-9_]+)", V.correct_page, V.correct_post),
+    (f"/history/{STYLE}", V.history_page, None),
+    (r"/durations", V.durations_page, V.durations_post),
+    (r"/backup", V.backup_page, V.backup_post),
+    (r"/backup/done", V.restored_page, None),
+    (r"/backup/restore/([A-Za-z0-9.-]+)", V.restore_page, V.restore_post)]]
+
+
+def problem(title, text):
+    return V.page(title, f"<h1>{title}</h1>{V.flag(text)}<p><a href='/'>Back to cycles</a></p>")
+
+
+class App:
+    def __init__(self, book, backups):
+        self.book, self.backups = book, backups
+        self.lock = threading.Lock()  # one request at a time, so a restore never races a save
+
+    def handle(self, method, path, form):
+        """Returns (status, html, redirect address)."""
+        for pattern, get, post in ROUTES:
+            m = pattern.fullmatch(path)
+            if m and (method == "GET" or post):
+                break
+        else:
+            return 404, problem("Page not found", ""), None
+        with self.lock:
+            self.backups.used()
+            status, err, shown = 200, None, {}
+            try:
+                if method == "POST":
+                    con = db.connect(self.book)
+                    try:
+                        where = post(self, con, m.groups(), form)
+                        if post is not V.restore_post:  # that one has already closed con
+                            con.commit()
+                        return 303, "", where
+                    except BookError as x:
+                        status, err, shown = 400, str(x), form
+                    finally:
+                        con.close()  # anything uncommitted is rolled back
+                con = db.connect(self.book)
+                try:
+                    return status, get(self, con, m.groups(), shown, err), None
+                finally:
+                    con.close()
+            except V.NotFound:
+                return 404, problem("Page not found", ""), None
+            except BookError as x:
+                return 400, problem("That did not work", str(x)), None
+
+
+def local_host(header):
+    """Only localhost or a bare IP: stops other websites reaching the book through DNS tricks."""
+    try:
+        host = urlsplit("//" + header).hostname or ""
+        return host == "localhost" or bool(ipaddress.ip_address(host))
+    except ValueError:
+        return False
+
+
+def make_server(app, host, port):
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 30
+
+        def reply(self, status, body, ctype="text/html", where=None):
+            body = body.encode("utf-8") if isinstance(body, str) else body
+            self.send_response(status)
+            if where:
+                self.send_header("Location", where)
+            for k, v in (("Content-Type", ctype + "; charset=utf-8"), ("Content-Length", len(body)),
+                         ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+                         ("X-Frame-Options", "DENY")):
+                self.send_header(k, str(v))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def serve(self, method):
+            path, host = urlsplit(self.path).path, self.headers.get("Host", "")
+            if not local_host(host):
+                return self.reply(403, "Open this app by its IP address or localhost.", "text/plain")
+            if method == "GET" and path in STATIC:
+                return self.reply(200, (HERE / path[1:]).read_bytes(), STATIC[path])
+            form = {}
+            if method == "POST":
+                origin = self.headers.get("Origin")
+                if origin and urlsplit(origin).netloc != host:
+                    return self.reply(403, "Blocked: this form came from another site.", "text/plain")
+                try:
+                    size = int(self.headers.get("Content-Length", 0))
+                    if not 0 <= size <= 1_000_000:
+                        return self.reply(413, "That is too much text to save at once.", "text/plain")
+                    form = dict(parse_qsl(self.rfile.read(size).decode("utf-8"), keep_blank_values=True, errors="strict"))
+                except ValueError:
+                    return self.reply(400, "The form could not be read as UTF-8 text.", "text/plain")
+            try:
+                status, body, where = app.handle(method, path, form)
+            except Exception:
+                traceback.print_exc()
+                status, where = 500, None
+                body = problem("Something broke", "Nothing was saved. The details are in the window running the app.")
+            self.reply(status, body, where=where)
+
+        def do_GET(self):
+            self.serve("GET")
+
+        def do_POST(self):
+            self.serve("POST")
+
+        def log_message(self, *args):
+            pass
+
+    return ThreadingHTTPServer((host, port), Handler)

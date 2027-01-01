@@ -128,7 +128,7 @@ class Orders(unittest.TestCase):
         R.save_plan(self.con, self.cyc(), "18:00", {1: ("country", "6")})
         with at("2027-01-14T18:00:00"):
             oid = self.save(country=2)
-            with self.assertRaisesRegex(db.BookError, "locked on Thu 18:00"):
+            with self.assertRaisesRegex(db.BookError, r"locked on Thu 18:00.*Change the plan by hand first, or choose a later bake\.$"):
                 self.save(country=1)
             O.cancel(self.con, oid)
             self.assertEqual(self.plan(), {1: ("country", 6)})

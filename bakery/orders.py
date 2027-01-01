@@ -294,7 +294,7 @@ def why_not(con, cyc, need, more):
     if grows and locked(cyc):
         kinds = " and ".join(f"{n} {STYLE_NAME[s]}" for s, n in grows.items())
         return (f"{NO_ROOM} the bake on {d_text(cyc['bake_date'])}: its plan was locked on {lock_at(cyc['bake_date']):%a %H:%M} "
-                f"and has no spare loaves ({kinds} short). Change the plan by hand first, or choose a later delivery date.")
+                f"and has no spare loaves ({kinds} short). Change the plan by hand first, or choose a later bake.")
     return None
 
 

@@ -188,6 +188,42 @@ def bake_day(delivery):
     return delivery - timedelta(days=(delivery.weekday() - 5) % 7)
 
 
+def open_bakes(con):
+    """Bakes an order can still join, soonest first."""
+    return [c for c in con.execute("SELECT * FROM bake_cycle ORDER BY bake_date").fetchall() if not R.is_past(c)]
+
+
+def new_bake_days(con, count=12):
+    """The next Saturdays that have no bake yet and whose plan would still be open."""
+    taken = {c["bake_date"] for c in con.execute("SELECT bake_date FROM bake_cycle")}
+    d, out = bake_day(db.now().date()), []
+    while len(out) < count:
+        if str(d) not in taken and db.now() < lock_at(d):
+            out.append(str(d))
+        d += timedelta(days=7)
+    return out
+
+
+def check_bake(con, form, delivery):
+    """The form names a bake and a delivery date. They must belong together."""
+    if "bake" not in form:
+        return
+    if form["bake"] == "new":
+        try:
+            day = date.fromisoformat(form.get("new_bake", ""))
+        except ValueError:
+            day = None
+        if not day or day.weekday() != 5:
+            raise BookError("Choose the Saturday of the new bake.")
+    else:
+        c = R.cycle(con, int(form["bake"])) if form["bake"].isdecimal() else None
+        if not c:
+            raise BookError("Choose a bake, or create a new one.")
+        day = date.fromisoformat(c["bake_date"])
+    if bake_day(date.fromisoformat(delivery)) != day:
+        raise BookError(f"Choose a delivery date from {d_text(day)} to {d_text(day + timedelta(days=6))} for this bake, or choose another bake.")
+
+
 def suggest_delivery(con):
     for c in con.execute("SELECT * FROM bake_cycle ORDER BY bake_date"):
         if not locked(c):
@@ -380,7 +416,7 @@ def read_order(con, cid, form, old=None):
     try:
         day = date.fromisoformat(form.get("delivery_date", ""))
     except ValueError:
-        raise BookError("Enter the delivery date.") from None
+        raise BookError("Choose the delivery date: the day the customer gets the bread.") from None
     items = {s: R.parse("", form.get(f"q_{s}", ""), "int", 0, 32, n) or 0 for s, n in STYLE_NAME.items()}
     items = {s: n for s, n in items.items() if n}
     if not items:
@@ -437,6 +473,7 @@ def save_order(con, cid, form, oid=None):
         if any(values[k] != old[k] for k in ("delivery_type", "address")):
             packing.order_changed(con, oid)
         return oid
+    check_bake(con, form, values["delivery_date"])
     cyc = cycle_for(con, values["delivery_date"])
     was = lines(con, oid) if old else {}
     befores = {c["id"]: (c, ordered(con, c["id"])) for c in (from_cyc, cyc) if c}

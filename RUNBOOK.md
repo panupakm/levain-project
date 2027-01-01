@@ -78,7 +78,9 @@ was really handed over. **Change status** on the bake's page moves it ahead by h
 1. **Orders > Add order**: pick the customer or add a new one, then enter where the order came from (LINE, FB Messenger, direct),
    delivery date, loaves, and delivery: pick up at home, delivery at location, bike (Lalamove, Grab, LINE MAN), Flash, J&T or another carrier. Orders are typed
    in; the app is not connected to LINE or Facebook.
-2. An order joins the bake on the Saturday on or before its delivery date. That bake is added if it does not exist.
+2. Choose the **Bake** from the list, or **Create a new bake** and its Saturday; a new bake is added when the order is saved. Then tap the
+   **Delivery date**, the day the customer gets the bread: the bake Saturday or one of the six days after it. The calendar marks the
+   preparation, dough and bake days. Changing the bake clears the delivery date, so it is always chosen on purpose.
 3. Containers fill by themselves: first one that already holds that loaf, then an empty one. Loaves already in a plan made by hand
    are used first. Cancelling takes out only loaves that orders put in.
 4. Rule: one loaf type per container, up to 8, so 32 at most. An order that does not fit is not saved unless **Save as waiting** is

@@ -145,3 +145,17 @@ html{scroll-padding-bottom:calc(var(--nav) + 16px)}
 /* Now tab on a short phone screen: Done, then Undo below the card, must both fit above the menu. */
 @media screen and (max-width:899px) and (max-height:760px){.brief{margin:4px 0}.brief~.days{margin:4px 0}.brief~.days a{padding:5px 4px;line-height:1.25}.brief~.days .when{display:none}.brief~.seg{margin:8px 0}
 .hero{padding:12px 16px}.hero h2{font-size:min(1.875rem,12vw);margin:8px 0 2px}.hero .late{margin-top:4px}.hero .go{margin-top:10px}.hero .alt{margin:0 0 -8px}}
+/* Order form: two weeks around a bake. Each job has its own color and its name in words. */
+.cal{min-width:0}.cal[hidden]{display:none}#bake,#new_bake{width:100%}
+.week,.days14{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}.week{font-size:.8rem;color:var(--dim);margin-bottom:4px}
+.cal .day{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-width:0;min-height:72px;margin:0;padding:6px 0;border:1px solid transparent;border-radius:6px;color:var(--dim);line-height:1.2;gap:1px}
+.cal .day b{font-size:1.1rem}.cal .day i{position:absolute;top:0;right:2px;font-size:.65rem;font-style:normal}.cal .day small{display:block;margin:0;font-size:.72rem;font-weight:700;color:inherit}
+.cal .can{background:var(--card);border-color:var(--go);color:var(--ink);cursor:pointer}
+.cal .prep{background:var(--c3);color:var(--onc)}.cal .dough{background:var(--c4);color:var(--onc)}.cal .job{letter-spacing:0}
+.cal .day.bake{border:2px solid var(--c2)}.cal .day.bake .job{color:var(--c2)}
+.cal .day input{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;opacity:0;cursor:pointer}
+.cal .to{visibility:hidden}.cal .day:has(:checked){background:var(--go);color:var(--bg)}.cal .day:has(:checked) small{color:inherit}.cal .day:has(:checked) .to{visibility:visible}
+.cal .day:has(:focus-visible){outline:3px solid var(--go);outline-offset:2px}.cal .day:has(:disabled){opacity:.55;cursor:default}
+.key{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.85rem}.key span{background:none!important;color:var(--ink)!important;display:flex;align-items:center;gap:6px}
+.key span::before{content:"";width:14px;height:14px;border-radius:3px;border:2px solid var(--go)}.key .prep::before{background:var(--c3);border-color:var(--c3)}.key .dough::before{background:var(--c4);border-color:var(--c4)}.key .bake::before{border-color:var(--c2)}.key .on::before{background:var(--go)}
+.picked{font-weight:600;color:var(--warn)}.picked.yes{color:var(--ink)}

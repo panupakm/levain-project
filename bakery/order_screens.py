@@ -1,6 +1,7 @@
 """Screens for customers and orders."""
 import json
 import secrets
+from datetime import date, timedelta
 
 from . import db, orders as O, records as R
 from .db import STYLE_NAME
@@ -192,6 +193,57 @@ def merge_post(app, con, args, form):
 
 # ---- orders ----
 
+def calendar(sat, chosen, shown, past):
+    """Two weeks around one bake. Its Saturday and the six days after it can be chosen for delivery."""
+    sat = date.fromisoformat(sat)
+    jobs = {sat - timedelta(days=2): ("prep", "Prep", "preparation day"), sat - timedelta(days=1): ("dough", "Dough", "dough day"), sat: ("bake", "Bake", "bake day")}
+    first, cells = sat - timedelta(days=5), ""
+    for i in range(14):
+        d = first + timedelta(days=i)
+        kind, short, long = jobs.get(d, ("", "", ""))
+        tag = f'<small class="job">{short}</small>' if short else ""
+        num = f'<b>{d.day}</b>{f"<i>{d:%b}</i>" if i == 0 or d.day == 1 else ""}'
+        if sat <= d <= sat + timedelta(days=6):
+            on = str(d) == chosen
+            cells += (f'<label class="day can {kind}"><input type="radio" name="delivery_date" value="{d}" required data-text="{O.d_text(d)}" '
+                      f'aria-label="Deliver on {O.d_text(d)}{", " + long if long else ""}"{" checked" if on and shown else ""}{" disabled" if past and not on else ""}>'
+                      f'{num}{tag}<small class="to">Deliver</small></label>')
+        else:
+            cells += f'<span class="day {kind}"{f""" role="img" aria-label="{O.d_text(d)}, {long}" """ if long else " aria-hidden=true"}>{num}{tag}</span>'
+    week = "".join(f"<span>{n}</span>" for n in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"))
+    return (f'<fieldset class="cal" data-bake="{sat}"{"" if shown else " hidden disabled"}><legend>Delivery date</legend>'
+            f'<p>Tap the day the <strong>customer gets the bread</strong>: {O.d_text(sat)} to {O.d_text(sat + timedelta(days=6))}.</p>'
+            f'<div class="week" aria-hidden="true">{week}</div><div class="days14">{cells}</div>'
+            '<p class="key" aria-hidden="true"><span class="prep">Preparation</span><span class="dough">Dough</span><span class="bake">Bake</span><span class="can">Can deliver</span><span class="on">Delivery date</span></p>'
+            '<p class="picked" aria-live="polite"></p></fieldset>')
+
+
+def bake_choice(con, form, o, past):
+    """Which bake, then the delivery date on that bake's calendar."""
+    own = R.cycle(con, o["bake_cycle_id"]) if o else None
+    bakes = [own] if past else O.open_bakes(con)
+    new = [] if past else O.new_bake_days(con)
+    guess = own["bake_date"] if own else str(O.bake_day(date.fromisoformat(O.suggest_delivery(con))))
+    if not past and guess not in new and guess not in [b["bake_date"] for b in bakes]:
+        new = [guess] + new
+    at = next((str(b["id"]) for b in bakes if b["bake_date"] == guess), "new")
+    at = form.get("bake", at)
+    day = next((b["bake_date"] for b in bakes if str(b["id"]) == at), None)
+    sat = form.get("new_bake") if form.get("new_bake") in new else guess if guess in new else new[0] if new else None
+    if not day:
+        at, day = "new", sat
+    chosen = form.get("delivery_date", o["delivery_date"] if o else "")
+    opts = "".join(f'<option value="{b["id"]}" data-day="{b["bake_date"]}"{" selected" if str(b["id"]) == at else ""}>{O.d_text(b["bake_date"])}: '
+                   f'{sum(O.ordered(con, b["id"]).values())} of {O.CONTAINERS * O.CONTAINER_MAX} loaves ordered{", plan locked" if O.locked(b) else ""}</option>' for b in bakes)
+    if new:
+        opts += f'<option value="new"{" selected" if at == "new" else ""}>Create a new bake</option>'
+    sats = "".join(f'<option value="{d}"{" selected" if d == sat else ""}>{O.d_text(d)}</option>' for d in new)
+    extra = (f'<div id="newbake"{"" if at == "new" else " hidden"}><label for="new_bake">Bake day of the new bake</label><select id="new_bake" name="new_bake">{sats}</select>'
+             '<p class="dim">The new bake is added when you save this order.</p></div>') if new else ""
+    return (f'<p><label for="bake">Bake</label><select id="bake" name="bake">{opts}</select></p>{extra}'
+            + "".join(calendar(d, chosen, d == day, past) for d in [b["bake_date"] for b in bakes] + new))
+
+
 def order_form(con, c, form, err, o=None):
     """o: the order being changed. What was typed wins after an error."""
     cid, items = c["id"], O.lines(con, o["id"]) if o else {}
@@ -199,7 +251,7 @@ def order_form(con, c, form, err, o=None):
     last = con.execute('SELECT * FROM "order" WHERE customer_id=? ORDER BY id DESC LIMIT 1', (cid,)).fetchone()
     have = O.contacts(con, cid)
     guess = last["channel"] if last else "line" if have["line"] else "facebook" if have["facebook"] else ""
-    was = {**(dict(o) if o else {"channel": guess, "delivery_type": last["delivery_type"] if last else "", "delivery_date": O.suggest_delivery(con)})}
+    was = {**(dict(o) if o else {"channel": guess, "delivery_type": last["delivery_type"] if last else ""})}
     v = lambda k: form[k] if k in form else ("" if form and k in ("channel", "delivery_type", "address_id") else was.get(k) or "")
     saved = O.addresses(con, cid)
     places = [(a["id"], a["address"]) for a in saved]
@@ -225,8 +277,7 @@ def order_form(con, c, form, err, o=None):
     fix = "Choose a saved address, or type a new one. A new one is added to the customer." if places else "It is added to the customer."
     return f"""<form method="post" data-log>{ENTER}{flag(err)}{wait}<input type="hidden" name="token" value="{token}">
 {radios("channel", "Ordered through", O.CHANNELS.items(), v("channel"))}
-{field("delivery_date", "Delivery date", v("delivery_date"), "date", " required" + lock)}
-<p class="dim">The order joins the bake on the Saturday on or before this date. If there is no such bake yet, it is added.</p>
+{bake_choice(con, form, o, past)}
 <fieldset><legend>Loaves</legend><div class="qty">{qty}</div></fieldset>
 {radios("delivery_type", "Delivery", O.DELIVERY.items(), v("delivery_type"))}
 <div id="where">{radios("address_id", "Deliver to", places, pick) if places else ""}{area("address", "New address" if places else "Deliver to", form.get("address", ""))}<p class="dim">{fix}</p></div>

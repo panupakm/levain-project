@@ -394,3 +394,27 @@ if (nav) {
   const watch = new ResizeObserver(fitMenu);
   for (const el of [nav, ...nav.querySelectorAll("a:not(.wide) span")]) watch.observe(el);
 }
+
+// Order form: the chosen bake decides which calendar is shown.
+function bakeDays(switched) {
+  const bake = document.getElementById("bake");
+  if (!bake) return;
+  const isNew = bake.value === "new", box = document.getElementById("newbake");
+  if (box) box.hidden = !isNew;
+  const day = isNew ? document.getElementById("new_bake").value : bake.selectedOptions[0].dataset.day;
+  for (const cal of document.querySelectorAll(".cal")) {
+    const on = cal.dataset.bake === day;
+    cal.hidden = cal.disabled = !on;
+    if (switched) for (const r of cal.querySelectorAll("input")) r.checked = false;
+    if (!on) continue;
+    const r = cal.querySelector("input:checked"), out = cal.querySelector(".picked");
+    out.textContent = r ? `Delivery date: ${r.dataset.text}` : "No delivery date chosen yet.";
+    out.classList.toggle("yes", !!r);
+  }
+}
+document.addEventListener("change", e => {
+  if (e.target.id === "bake" || e.target.id === "new_bake") bakeDays(true);
+  if (e.target.name === "delivery_date") bakeDays();
+});
+window.addEventListener("pageshow", () => bakeDays());
+bakeDays();

@@ -1,7 +1,9 @@
 """Small local web server. Standard library only, so there is nothing to install."""
 import ipaddress
+import os
 import re
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -72,6 +74,9 @@ class App:
                 return 400, problem("That did not work", str(x)), None
 
 
+RUN = str(time.time_ns())  # changes each time the app starts; tells the browser to refresh
+
+
 def local_host(header):
     """Only localhost or a bare IP: stops other websites reaching the book through DNS tricks."""
     try:
@@ -82,10 +87,14 @@ def local_host(header):
 
 
 def make_server(app, host, port):
+    dev = os.environ.get("BAKERY_DEV") == "1"  # set by start.py --dev
+
     class Handler(BaseHTTPRequestHandler):
         timeout = 30
 
         def reply(self, status, body, ctype="text/html", where=None):
+            if dev and ctype == "text/html":
+                body += f'<script src="/dev.js" data-run="{RUN}"></script>'
             body = body.encode("utf-8") if isinstance(body, str) else body
             self.send_response(status)
             if where:
@@ -101,6 +110,10 @@ def make_server(app, host, port):
             path, host = urlsplit(self.path).path, self.headers.get("Host", "")
             if not local_host(host):
                 return self.reply(403, "Open this app by its IP address or localhost.", "text/plain")
+            if dev and method == "GET" and path == "/dev/run":
+                return self.reply(200, RUN, "text/plain")
+            if dev and method == "GET" and path == "/dev.js":
+                return self.reply(200, (HERE / "dev.js").read_bytes(), "text/javascript")
             if method == "GET" and path in STATIC:
                 return self.reply(200, (HERE / path[1:]).read_bytes(), STATIC[path])
             form = {}

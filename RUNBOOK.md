@@ -18,6 +18,12 @@ change it. Do not copy the rc.5 file here.
 Run `python3 start.py` instead of `python app.py`. It takes the same options and restarts the app after each
 committed update. Keep the window open; Ctrl+C stops both. Never run two copies on the same book.
 
+## Hot reload while editing the code
+
+`python3 start.py --dev`, then open http://localhost:8021. Every saved .py, .css or .js file in the app reloads the app and the
+browser page. It uses its own book in `practice/`, so it can run beside the real app on port 8020.
+If a page has typed text, it shows a Refresh button instead of reloading. Changes to `start.py` itself need a manual restart.
+
 ## Preparation sheet
 
 1. Add a cycle, enter the style and loaves for each container, **Save and show preparation**.

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from bakery import db, prep as P, records as R
+from bakery import db, prep as P, records as R, schedule as S
 from bakery.backup import Backups
 from tests.test_slice_a import FOUR, Web as WebBase, at
 
@@ -96,20 +96,86 @@ class Sheet(unittest.TestCase):
         t = P.tasks(self.con, self.c)
         self.assertIn("559 g", t["dough"]["before"][1]["text"])  # (392 + 139) + 5%, rounded up
         self.assertIn("at least 140 g ready", t["dough"]["before"][0]["text"])
-        self.assertEqual(t["dough"]["after"][0]["when"], "18:00–18:30")
-        self.assertEqual(len(t["dough"]["after"]), 8)
+        self.assertEqual(t["dough"]["after"][0]["when"], "18:00")
+        self.assertEqual(len(t["dough"]["after"]), 16)
         self.assertNotIn("load2", [x["key"] for x in t["bake"]["before"]])
         self.plan({n: (s, "7") for n, s in FOUR.items()})
         self.assertIn("load 2: 14", P.tasks(self.con, self.c)["bake"]["before"][-1]["text"])
         P.set_task(self.con, self.c, "load2", True)
         self.assertEqual(P.progress(P.weights(self.con, self.c), P.tasks(self.con, self.c))["bake"], (1, 5))
 
+    def due(self):
+        return {x["key"]: x["due"].strip("~") or x["at"] for x in P.steps(self.con, self.c)}
+
+    def step(self, key, at=None, tick=True):
+        P.set_step(self.con, self.c, key, "done" if at is None else "actual", at or "", tick)
+
+    def test_steps_start_on_the_plan(self):
+        self.plan({n: (s, "7") for n, s in FOUR.items()})
+        rows, done = P._plan_and_done(self.con, self.c)
+        self.assertEqual(S.project(rows, {}), {(r["batch"], r["step"]): (r["start"], r["end"]) for r in rows})
+        self.assertEqual(P.step_summary(self.con, self.c)["finish"], 26 * 60 + 15)
+
+    def test_a_late_step_moves_that_container(self):
+        self.plan({1: ("country", "8")})
+        before = self.due()
+        self.assertEqual((before["b1-step2"], before["b1-step3"]), ("19:00", "20:40"))
+        with at("2027-01-15T18:35:00"):  # planned to finish 18:15
+            self.step("b1-step1")
+        now = self.due()
+        self.assertEqual((now["b1-step1"], now["b1-step2"], now["b1-step3"]), ("18:35", "19:20", "21:00"))
+        with at("2027-01-15T19:40:00"):  # 5 minutes over, and the wait is counted from the real finish
+            self.step("b1-step2")
+        self.assertEqual(self.due()["b1-step3"], "21:05")
+        self.step("b1-step2", tick=False)
+        self.assertEqual(self.due()["b1-step2"], "19:20")
+
+    def test_an_early_step_moves_it_forward(self):
+        self.plan({1: ("country", "8")})
+        with at("2027-01-15T18:10:00"):
+            self.step("b1-step1")
+        self.assertEqual(self.due()["b1-step2"], "18:55")
+
+    def test_one_pair_of_hands(self):
+        self.plan({n: (s, "7") for n, s in FOUR.items()})
+        with at("2027-01-16T12:00:00"):
+            for no, t in ((1, "18:25"), (2, "18:30"), (3, "18:45"), (4, "19:00")):
+                self.step(f"b{no}-step1", t)
+        d = self.due()
+        self.assertEqual([d[f"b{n}-step2"] for n in FOUR], ["19:10", "19:25", "19:40", "19:55"])
+        spans = sorted((x["start"], x["end"]) for x in P.steps(self.con, self.c) if x["start"])
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(spans, spans[1:])))
+
+    def test_step_times_past_midnight_and_mistakes(self):
+        self.plan({1: ("country", "8")})
+        with at("2027-01-16T00:50:00"):
+            self.step("b1-step6", "2350")
+            self.step("b1-step7", "0.15")
+            self.assertEqual(self.due()["b1-step8"], "00:35")
+            for key, bad in (("b1-step8", "00:55"), ("b1-step8", "00:10"), ("b1-step8", "25:00"), ("b1-step8", "x"),
+                             ("b1-step5", "00:20"), ("b9-step1", "18:00")):
+                with self.assertRaises(db.BookError, msg=(key, bad)):
+                    self.step(key, bad)
+            self.assertEqual(self.due()["b1-step1"], "")  # skipped, so not due any more
+            self.step("b1-step1", "18:15")
+            self.assertEqual(self.due()["b1-step8"], "00:35")
+        with at("2027-01-18T09:00:00"):
+            self.assertEqual(self.due()["b1-step7"], "00:15")
+            with self.assertRaises(db.BookError):
+                self.step("b1-step8", "00:30")
+
+    def test_trying_it_on_another_day(self):
+        self.plan({1: ("country", "8")})
+        with at("2027-01-01T17:10:00"):
+            self.step("b1-step1")
+        self.assertEqual(self.due()["b1-step2"], "17:55")
+
     def test_owner_weights_per_loaf(self):
         def extras(style):
             return [r["grams_per_loaf"] for r in P.recipe(self.con, style)][3:-3]
         self.assertEqual(extras("country"), [])
         self.assertEqual(extras("cranberry"), [90])
-        self.assertEqual(extras("multigrain"), [27, 25, 30, 13])
+        self.assertEqual(extras("multigrain"), [17, 25, 30, 13])
         self.assertEqual(extras("cheese"), [40, 40, 20, 3])
 
     def test_stiff_starter_is_2_1_1_with_5_percent_extra(self):
@@ -208,7 +274,7 @@ class Upgrade(unittest.TestCase):
         db.init(self.path)
         got = [(r["ingredient"].split(",")[0], r["grams_per_loaf"]) for r in P.recipe(con, "multigrain")]
         self.assertEqual(got[0], ("Bread flour", 380))
-        self.assertEqual(got[3:7], [("Flax seed", 27), ("Sprouted sunflower", 25), ("Walnut and pecan", 30), ("Black and white sesame", 13)])
+        self.assertEqual(got[3:7], [("Flax seed", 17), ("Sprouted sunflower", 25), ("Walnut and pecan", 30), ("Black and white sesame", 13)])
         self.assertEqual(got[-1], ("Honey", 8))
         self.assertEqual(len(got), 11)
         with at("2027-01-14T10:00:00"):
@@ -216,6 +282,19 @@ class Upgrade(unittest.TestCase):
             nuts = next(r for r in w["groups"][0]["rows"] if r["name"].startswith("Walnut"))
             self.assertEqual((nuts["actual"], nuts["guide"], nuts["moved"]), (200, 240, True))
             self.assertEqual([r["ingredient"] for r in w["left"]], ["Seeds"])
+
+    def test_flax_correction_keeps_an_owner_edit(self):
+        for before, after in ((27, 17), (20, 20)):
+            db.init(self.path)
+            con = db.connect(self.path)
+            con.execute("UPDATE recipe_item SET grams_per_loaf=? WHERE ingredient LIKE 'Flax%'", (before,))
+            con.execute("PRAGMA user_version = 3")
+            con.commit()
+            con.close()
+            db.init(self.path)
+            con = db.connect(self.path)
+            self.assertEqual({r["ingredient"]: r["grams_per_loaf"] for r in P.recipe(con, "multigrain")}["Flax seed, before soaking"], after)
+            con.close()
 
     def test_restoring_an_old_copy_upgrades_it(self):
         b = Backups(self.path)
@@ -248,6 +327,19 @@ class Screens(WebBase):
         self.assertEqual(self.req("/cycle/1/prep/prep", {"what": "actual", "batch": "1", "item": "1", "actual": "x"})[0], 400)
         self.assertEqual(self.req("/cycle/1/prep/monday")[0], 404)
         self.assertIn("1/16 done", self.req("/cycle/1/prep/dough", {"task": "levain_refresh", "done": "1"})[1])
+
+    def test_step_screen(self):
+        self.req("/", {"bake_date": "2099-01-03"})
+        self.req("/cycle/1", {"mix_start": "18:00", "s1": "country", "n1": "8", "s3": "cheese", "n3": "3"})
+        url = "/cycle/1/prep/dough"
+        code, html = self.req(url, {"what": "actual", "task": "b1-step1", "actual": "18:35", "done": "0"})
+        self.assertEqual(code, 200)
+        self.assertIn("Plan 18:15, +20 min", html)
+        self.assertIn('data-tick="t-b1-step2"', html)
+        self.assertIn('data-tick="t-b3-step1"', html)
+        code, html = self.req(url, {"what": "actual", "task": "b1-step1", "actual": "<b>", "done": "0"})
+        self.assertEqual(code, 400)
+        self.assertIn("19:05 or 1905", html)
 
     def test_stiff_starter_recipe_page(self):
         self.assertIn("263 g bread flour, 132 g water, 132 g levain", self.req("/recipes/starter")[1])

@@ -36,6 +36,15 @@ If a page has typed text, it shows a Refresh button instead of reloading. Change
 5. If the plan or recipe changes after you weighed something, the row keeps your weight and asks for a new check.
 6. After the Sunday following the bake, the sheet is read-only.
 
+### Dough day steps
+
+1. Each container has its own list of steps. Press **Done** when a step is finished. The time is recorded, and the
+   container's next steps move: next start = real finish + the planned wait.
+2. Ticked late? Type the real time under **Finished**, such as 1905. Clear it to undo the step.
+3. If two containers fall due together, the one due first goes first and the other follows it.
+4. **Next up** shows what comes next in every container. A warning appears if the last dough passes 02:30.
+5. Waits and working times come from the **Durations** page. The original Friday plan stays as it was.
+
 ## Upgrading from 2.0.0-sliceA.1
 
 Stop the app and start it again. The first start saves `data/backups/before-upgrade-....db`, then adds the recipe and

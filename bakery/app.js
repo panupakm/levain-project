@@ -27,6 +27,12 @@ document.addEventListener("click", e => {
     // execCommand also works over plain http on the phone, where navigator.clipboard is absent.
     b.textContent = document.execCommand("copy") ? "Copied" : "Selected: copy it now";
   }
+  if (b.dataset.tick) {
+    b.disabled = true;
+    const tr = document.getElementById(b.dataset.tick);
+    tr.querySelector("[data-save=done]").checked = true;
+    saveRow(tr, "done");
+  }
   if (b.dataset.print) window.print();
 });
 
@@ -36,7 +42,8 @@ function saveRow(tr, what) {
   const box = tr.querySelector("[data-save=done]"), weight = tr.querySelector("[data-save=actual]");
   const form = new URLSearchParams({what, done: box.checked ? "1" : "0"});
   if (tr.dataset.task) form.set("task", tr.dataset.task);
-  else { form.set("batch", tr.dataset.batch); form.set("item", tr.dataset.item); form.set("actual", weight.value); }
+  else { form.set("batch", tr.dataset.batch); form.set("item", tr.dataset.item); }
+  if (weight) form.set("actual", weight.value);
   const sent = weight && weight.value;
   dirty = true;
   queue = queue.then(async () => {
@@ -46,7 +53,12 @@ function saveRow(tr, what) {
       const page = new DOMParser().parseFromString(await res.text(), "text/html");
       const row = page.getElementById(tr.id);
       if (res.ok && row) {
-        for (const id of ["days", "txt"]) document.getElementById(id).replaceWith(page.getElementById(id));
+        for (const id of ["days", "txt", "next"]) document.getElementById(id)?.replaceWith(page.getElementById(id));
+        // One finished step moves the others, so refresh them too, except a row being typed in or not saved.
+        for (const old of tr.dataset.step ? document.querySelectorAll("tr[data-step]") : []) {
+          const fresh = page.getElementById(old.id);
+          if (old.id !== tr.id && fresh && !old.contains(document.activeElement) && !old.querySelector("[data-failed]")) old.replaceWith(fresh);
+        }
         const now = document.getElementById(tr.id);
         if (!weight || now.querySelector("[data-save=actual]").value === sent) {  // not retyped meanwhile
           const focus = now.contains(document.activeElement) && document.activeElement.dataset.save;
@@ -66,6 +78,8 @@ function saveRow(tr, what) {
     again.onclick = () => saveRow(now, what);
     msg.append(again);
     now.cells[0].append(msg);
+    document.querySelectorAll("[data-tick]").forEach(b => { b.disabled = false; });
+    if (tr.dataset.step) now.scrollIntoView({block: "center"});  // it may have been pressed in "Next up"
   });
 }
 document.addEventListener("change", e => {

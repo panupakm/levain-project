@@ -135,13 +135,13 @@ CREATE TABLE starter_weight (
 INSERT INTO starter_part VALUES (1, 'Bread flour', 2), (2, 'Water', 1), (3, 'Levain', 1);
 INSERT INTO starter_setting VALUES (1, 5);
 """
-VERSION = 3
+VERSION = 4  # 4: the owner corrected flax from 27 g to 17 g
 
 # The owner's weights, 2027-01-01. style: (items replaced by these, [(matches, name, grams per loaf)])
 OWNER_WEIGHTS = {
     "cranberry": ((), [("cranberr", "Cranberries, before soaking", 90.0)]),
     "multigrain": (("seeds",), [
-        ("flax", "Flax seed, before soaking", 27.0),
+        ("flax", "Flax seed, before soaking", 17.0),
         ("sunflower", "Sprouted sunflower, before soaking", 25.0),
         ("walnut|pecan", "Walnut and pecan, before baking", 30.0),
         ("sesame", "Black and white sesame, before baking", 13.0)]),
@@ -238,9 +238,12 @@ def migrate(path, keep_copy=True):
                     con.execute(statement)
                 con.executemany("INSERT INTO recipe_item (style, sort, ingredient, day, grams_per_loaf) VALUES (?,?,?,?,?)",
                                 list(seed_recipes()))
-            for statement in SCHEMA_3.split(";\n"):
-                con.execute(statement)
-            apply_owner_weights(con)
+            if had < 3:
+                for statement in SCHEMA_3.split(";\n"):
+                    con.execute(statement)
+                apply_owner_weights(con)
+            con.execute("UPDATE recipe_item SET grams_per_loaf=17 WHERE style='multigrain' AND grams_per_loaf=27 "
+                        "AND ingredient LIKE 'Flax%'")  # a weight the owner changed by hand is left alone
             con.execute(f"PRAGMA user_version = {VERSION}")
             con.execute("COMMIT")
         except BaseException:

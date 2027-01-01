@@ -68,6 +68,37 @@ def build(batches, d, mix_start="18:00"):
     return rows
 
 
+def project(rows, done):
+    """When each remaining step should happen. rows: from build(); done: {(batch, step): finished minute}.
+
+    A container keeps its planned wait, counted from when its last step really finished. One pair of
+    hands: if two steps fall due together, the one due first goes first and the other follows it.
+    A step that was skipped over (a later one is done) gets no time. Returns {(batch, step): (start, end)}.
+    """
+    left, ready = {}, {}
+    for no in {r["batch"] for r in rows}:
+        mine = sorted((r for r in rows if r["batch"] == no), key=lambda r: r["step"])
+        last = max((i for i, r in enumerate(mine) if (no, r["step"]) in done), default=None)
+        todo = mine if last is None else mine[last + 1:]
+        if todo:
+            left[no] = todo
+            ready[no] = todo[0]["start"] if last is None else (
+                done[no, mine[last]["step"]] + todo[0]["start"] - mine[last]["end"])
+    hands = max(done.values(), default=min((r["start"] for r in rows), default=0))
+    out = {}
+    while left:
+        no = min(left, key=lambda n: (ready[n], left[n][0]["start"]))
+        r = left[no].pop(0)
+        start = max(ready[no], hands)
+        hands = start + r["end"] - r["start"]
+        out[no, r["step"]] = (start, hands)
+        if left[no]:
+            ready[no] = hands + left[no][0]["start"] - r["end"]
+        else:
+            del left[no]
+    return out
+
+
 def finish(rows):
     return max((r["end"] for r in rows), default=None)
 

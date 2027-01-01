@@ -45,8 +45,11 @@ td{font-variant-numeric:tabular-nums}td small{display:block;color:var(--dim)}
 .sheet small{white-space:normal}td small.tag{color:var(--warn)}
 .sheet .done td{background:color-mix(in srgb,var(--go) 9%,transparent)}
 .recipe>:first-child{flex:1 1 100%}.recipe input[name^=g_]{width:96px;text-align:right}
+.next td{vertical-align:middle;padding:8px 10px 8px 0}.next .num{font-size:1.25rem;white-space:nowrap;width:84px}.next td:last-child{width:84px;text-align:right;padding-right:0}
+.sheet.steps th:nth-child(2){width:66px}.sheet.steps th:nth-child(3){width:86px}.sheet.steps th.tick{width:50px}.steps input[type=text]{width:72px}
+h3{font-size:1rem;margin:20px 0 4px}
 .button+.button{margin-top:8px}
 .links a{margin-right:16px;display:inline-block;padding:10px 0}
 @media screen and (max-width:480px){nav{font-size:15px;gap:0 9px}.sheet{font-size:16px}.times{font-size:14px}.plan>:first-child{flex-basis:100%}}
-@media print{.sheet td{height:auto}.sheet td,.sheet th{padding:2px 6px 2px 0}.sheet .tick label{min-height:0}.sheet input[type=text]{min-height:0;padding:1px 4px}.sheet input[type=checkbox]{width:15px;height:15px;min-height:0}#sheet section{display:inline-block;width:48%;margin-right:1.9%;vertical-align:top}.sheet a{color:inherit;text-decoration:none}.days a:not([aria-current]){display:none}.days a{background:none!important;color:#000!important;text-align:left}h2{font-size:13px;margin:10px 0 2px}@page{size:A4;margin:12mm}:root{--ink:#000;--bg:#fff;--card:#fff;--line:#999;--dim:#333;--warn:#000;--warnbg:#fff}
+@media print{#steps{break-before:page}#sheet section{break-inside:avoid}.steps td small{display:inline;margin-left:4px;font-size:10px}.sheet.steps th:nth-child(2){width:48px}.sheet.steps th:nth-child(3){width:64px}.sheet.steps th.tick{width:36px}.steps input[type=text]{width:56px}.sheet td{height:auto}.sheet td,.sheet th{padding:2px 6px 2px 0}.sheet .tick label{min-height:0}.sheet input[type=text]{min-height:0;padding:1px 4px}.sheet input[type=checkbox]{width:15px;height:15px;min-height:0}#sheet section{display:inline-block;width:48%;margin-right:1.9%;vertical-align:top}.sheet a{color:inherit;text-decoration:none}.days a:not([aria-current]){display:none}.days a{background:none!important;color:#000!important;text-align:left}h2,h3{font-size:13px;margin:10px 0 2px}@page{size:A4;margin:12mm}:root{--ink:#000;--bg:#fff;--card:#fff;--line:#999;--dim:#333;--warn:#000;--warnbg:#fff}
 nav,.noprint{display:none!important}body{font-size:12px}main{padding:0;max-width:none}h1{font-size:16px;margin:0}th,td{padding:3px 8px 3px 0}}

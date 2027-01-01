@@ -1,5 +1,5 @@
 """Screens for the preparation sheet and the recipes."""
-from . import prep as P, records as R
+from . import prep as P, records as R, schedule as S
 from .db import STYLE_NAME
 from .screens import NotFound, dates, e, flag, get_cycle, need_style, page, style_tabs
 
@@ -10,6 +10,48 @@ def task_row(x, past):
     when = f'<td class="num">{e(x["when"])}' if x["when"] else ""
     return (f'<tr id="t-{x["key"]}" data-task="{x["key"]}"{" class=done" if x["done"] else ""}>'
             f'<td colspan="{2 if x["when"] else 3}">{e(x["text"])}{when}<td class="tick"><label>{box}</label></tr>')
+
+
+def step_row(x, past):
+    name, small = e(x["name"]), ""
+    if x["late"] and not past or x["late"] and x["done"]:
+        small = f'<small>Plan {x["plan"]}, {"+" if x["late"] > 0 else "−"}{abs(x["late"])} min</small>'
+    elif not x["done"] and not x["due"]:
+        small = "<small>Not recorded</small>"
+    at = x["at"] or "–" if past else (
+        f'<input type="text" inputmode="numeric" autocomplete="off" data-save="actual" '
+        f'aria-label="{e(x["text"])}, time finished" value="{x["at"]}">')
+    box = (f'<input type="checkbox" data-save="done" aria-label="{e(x["text"])}: done"'
+           f'{" checked" if x["done"] else ""}{" disabled" if past else ""}>')
+    return (f'<tr id="t-{x["key"]}" data-task="{x["key"]}" data-step="1"{" class=done" if x["done"] else ""}>'
+            f'<td>{name}{small}<td class="num guide">{x["due"]}<td class="num">{at}<td class="tick"><label>{box}</label></tr>')
+
+
+def next_up(s):
+    """Across all containers: what to do next, and when the night ends."""
+    rows = "".join(f'<tr><td class="num guide">{x["due"]}<td>Container {x["batch"]}, {e(STYLE_NAME[x["style"]])}<br>{e(x["name"])}'
+                   f'<td><button type="button" data-tick="t-{x["key"]}" aria-label="{e(x["text"])}: done now">Done</button></tr>'
+                   for x in s["next"])
+    plan = "" if s["finish"] == s["planned"] else f' (plan {S.clock(s["planned"])})'
+    if rows:
+        rows = f'<h3 class="noprint">Next up</h3><table class="next noprint"><tbody>{rows}</tbody></table>'
+    warn = flag("This finishes after 02:30.") if s["finish"] > S.LATEST else ""
+    return (f'<div id="next">{rows}<p>Last dough in the fridge at <strong>{S.clock(s["finish"])}</strong>{plan}.</p>{warn}</div>')
+
+
+def step_tables(con, c, rows, past):
+    body = '<h2 id="steps">Steps</h2>'
+    if not past:
+        body += ('<p class="dim noprint">Press Done when a step is finished, and that container\'s next times are worked out again. '
+                 'Ticked late? Type the real time under Finished.</p>' + next_up(P.step_summary(con, c)))
+    for no in sorted({x["batch"] for x in rows}):
+        mine = sorted((x for x in rows if x["batch"] == no), key=lambda x: x["step"])
+        body += (f'<section><h3>Container {no}: {e(STYLE_NAME[mine[0]["style"]])}</h3>'
+                 + table("<th>Step<th class=num>Start<th class=num>Finished<th class=tick>Done",
+                         "".join(step_row(x, past) for x in mine), " steps") + "</section>")
+    if not past and any(x["due"].startswith("~") for x in rows):
+        body += '<p class="dim">~ uses a placeholder duration. <a class="noprint" href="/durations">Change durations</a></p>'
+    return body
 
 
 def weight_row(r, g, past):
@@ -36,8 +78,8 @@ def weight_row(r, g, past):
             f'<td class="num">{actual}<td class="tick"><label>{box}</label></tr>')
 
 
-def table(head, rows):
-    return f'<table class="sheet"><thead><tr>{head}</thead><tbody>{rows}</tbody></table>' if rows else ""
+def table(head, rows, kind=""):
+    return f'<table class="sheet{kind}"><thead><tr>{head}</thead><tbody>{rows}</tbody></table>' if rows else ""
 
 
 def prep_page(app, con, args, form, err):
@@ -64,7 +106,9 @@ def prep_page(app, con, args, form, err):
             body += f'<p class="dim">{e(g["note"])} <a class="noprint" href="/recipes/starter">Change</a></p>'
         body += table("<th>Weigh<th class=num>Guide<th class=num>Actual, g<th class=tick>Done",
                       "".join(weight_row(r, g, past) for r in g["rows"])) + "</section>"
-    if t[day]["after"]:
+    if day == "dough":
+        body += step_tables(con, c, t[day]["after"], past)
+    elif t[day]["after"]:
         body += "<h2>Then</h2>" + table(task_head, "".join(task_row(x, past) for x in t[day]["after"]))
     left = "".join(f'<li>Container {r["batch_no"]}, {e(STYLE_NAME[r["style"]])}: {e(r["ingredient"])}, {P.show(r["actual_g"])} g</li>'
                    for r in w[day]["left"])
@@ -73,7 +117,8 @@ def prep_page(app, con, args, form, err):
     if past:
         help_ = '<p class="dim">This bake is past, so the sheet is read-only. It shows only the weights that were recorded.</p>'
     elif w[day]["groups"]:
-        help_ = '<p class="dim noprint">Tick a row if you used the guide weight. If not, type what you used. Each change saves by itself.</p>'
+        help_ = '<p class="noprint"><a class="button quiet" href="#steps">Go to the steps</a></p>' if day == "dough" else ""
+        help_ += '<p class="dim noprint">Tick a row if you used the guide weight. If not, type what you used. Each change saves by itself.</p>'
     else:
         help_ = '<p class="dim noprint">Each tick saves by itself.</p>'
     unset = sum(r["guide"] is None for g in w[day]["groups"] for r in g["rows"])
@@ -81,7 +126,7 @@ def prep_page(app, con, args, form, err):
     if unset and not past:
         warn = (f'<p class="flag noprint">{unset} {"ingredient has" if unset == 1 else "ingredients have"} no guide weight yet. '
                 'Tap “Not set” to add it to the recipe.</p>')
-    links = {"dough": f'<a href="/cycle/{cid}/schedule">Friday schedule by container</a>',
+    links = {"dough": f'<a href="/cycle/{cid}/schedule">Original Friday plan</a>',
              "bake": f'<a href="/cycle/{cid}">Bake log</a>'}.get(day, "")
     return page("Preparation", f"""<h1>Preparation for {e(dates(c).split(" to ")[1])}</h1>{flag(err)}
 <div class="tabs days" id="days">{tabs}</div>{help_}{warn}
@@ -97,7 +142,10 @@ def prep_post(app, con, args, form):
         raise NotFound
     tick = form.get("done") == "1"
     if "task" in form:
-        P.set_task(con, c, form["task"], tick)
+        if "-step" in form["task"]:
+            P.set_step(con, c, form["task"], form.get("what"), form.get("actual", ""), tick)
+        else:
+            P.set_task(con, c, form["task"], tick)
     else:
         try:
             batch, item = int(form.get("batch", "")), int(form.get("item", ""))

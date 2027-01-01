@@ -1,7 +1,7 @@
 """Preparation sheet: recipes, guide weights, and what was actually weighed."""
 import math
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from . import db, records as R, schedule as S
 from .db import BookError, STYLE_NAME
@@ -182,6 +182,96 @@ def weights(con, cyc):
     return out
 
 
+# ---- Dough day steps, one per container ----
+
+def _midnight(cyc):
+    return datetime.combine(day_date(cyc, "dough"), datetime.min.time(), db.BKK)
+
+
+def _plan_and_done(con, cyc):
+    """(planned rows, {(batch, step): minute it was finished, counted from Friday 00:00})"""
+    minutes = {r["stage"]: r["minutes"] for r in con.execute("SELECT stage, minutes FROM stage_duration")}
+    rows = S.build({b["batch_no"]: b["style"] for b in R.batches(con, cyc["id"])}, minutes, cyc["mix_start"])
+    saved = {r["task"]: r["done_at"] for r in
+             con.execute("SELECT task, done_at FROM prep_task WHERE bake_cycle_id=?", (cyc["id"],))}
+    done = {}
+    for r in rows:
+        at = saved.get(step_key(r["batch"], r["step"]))
+        if at:
+            done[r["batch"], r["step"]] = int((datetime.fromisoformat(at) - _midnight(cyc)).total_seconds() // 60)
+    return rows, done
+
+
+def step_key(batch, step):
+    return f"b{batch}-step{step}"
+
+
+def steps(con, cyc):
+    """Every step of every container, in time order, with the time it should now happen."""
+    rows, done = _plan_and_done(con, cyc)
+    due = {} if R.is_past(cyc) else S.project(rows, done)
+    out = []
+    for r in rows:
+        k = r["batch"], r["step"]
+        start, end = due.get(k, (None, None))
+        mark = "" if r["known"] else "~"
+        if k in done:
+            when, late = "", done[k] - r["end"]
+        else:
+            when, late = ("" if start is None else mark + S.clock(start)), (0 if start is None else start - r["start"])
+        out.append({"key": step_key(*k), "batch": r["batch"], "style": r["style"], "step": r["step"],
+                    "name": f"{r['step']}. {r['action']}",
+                    "text": f"Container {r['batch']}, {STYLE_NAME[r['style']]}: {r['step']}. {r['action']}",
+                    "when": f"done {S.clock(done[k])}" if k in done else when, "due": when, "start": start, "end": end,
+                    "late": late, "plan": S.clock(r["end"] if k in done else r["start"]),
+                    "at": S.clock(done[k]) if k in done else "", "done": k in done})
+    return sorted(out, key=lambda x: (done.get((x["batch"], x["step"]), x["start"] or 0), x["step"]))
+
+
+def step_summary(con, cyc):
+    """What to do next in each container, and when the last dough reaches the fridge."""
+    rows, done = _plan_and_done(con, cyc)
+    todo = [x for x in steps(con, cyc) if x["start"] is not None]
+    nxt = {}
+    for x in todo:
+        nxt.setdefault(x["batch"], x)
+    ends = [x["end"] for x in todo] + list(done.values())
+    return {"next": list(nxt.values()), "finish": max(ends, default=None), "planned": S.finish(rows)}
+
+
+def set_step(con, cyc, key, what, text, tick):
+    """Ticking records the time now. Typing a time records that time. Clearing either undoes the step."""
+    _open(cyc)
+    rows, done = _plan_and_done(con, cyc)
+    row = next((r for r in rows if step_key(r["batch"], r["step"]) == key), None)
+    if not row:
+        raise BookError("The plan changed. Reload the page.")
+    k, text = (row["batch"], row["step"]), text.strip()
+    if (what == "actual" and not text) or (what != "actual" and not tick):
+        con.execute("DELETE FROM prep_task WHERE bake_cycle_id=? AND task=?", (cyc["id"], key))
+        return
+    if what != "actual":
+        if k in done:
+            return  # a repeated tick keeps the first time
+        text = f"{db.now():%H:%M}"
+    m = re.fullmatch(r"(\d{1,2})[:.]?(\d{2})", text)
+    if not m or int(m[1]) > 23 or int(m[2]) > 59:
+        raise BookError("Enter the time as hours and minutes, such as 19:05 or 1905.")
+    # The session crosses midnight, so take the day that puts this clock time closest to when it was due.
+    near = S.project(rows, {a: b for a, b in done.items() if a != k}).get(k, (row["start"], row["end"]))[1]
+    at = int(m[1]) * 60 + int(m[2])
+    at = min((at + d * 1440 for d in (-1, 0, 1, 2)), key=lambda v: abs(v - near))
+    when = _midnight(cyc) + timedelta(minutes=at)
+    if what == "actual" and db.now() >= _midnight(cyc) and when > db.now():
+        raise BookError(f"{S.clock(at)} has not happened yet. Enter when the step was finished.")
+    for (batch, step), other in done.items():
+        if batch == k[0] and (step < k[1] and other > at or step > k[1] and other < at):
+            side = "before" if step < k[1] else "after"
+            raise BookError(f"Step {step} of this container was done at {S.clock(other)}, so step {k[1]} cannot be "
+                            f"done {side} that, at {S.clock(at)}. Type the right time.")
+    con.execute("INSERT OR REPLACE INTO prep_task VALUES (?,?,?)", (cyc["id"], key, when.isoformat()))
+
+
 def tasks(con, cyc):
     """{day: {"before": [...], "after": [...]}}; before/after = relative to the weighing tables."""
     plan = R.batches(con, cyc["id"])
@@ -194,23 +284,13 @@ def tasks(con, cyc):
     s = None if R.is_past(cyc) else starter(con, cyc)  # a past sheet shows only what was recorded
     ready = f": have at least {show(s['levain'])} g ready for the stiff starter" if s else ""
     make = f": {show(s['total'])} g, weights below" if s else ""
-    minutes = {r["stage"]: r["minutes"] for r in con.execute("SELECT stage, minutes FROM stage_duration")}
-    rows = S.build({b["batch_no"]: b["style"] for b in plan}, minutes, cyc["mix_start"])
-    names = {1: "Mix 1", 2: "Mix 2", 3: "Inclusions", 4: "Folds, step 4", 5: "Folds, step 5",
-             6: "Lamination", 7: "Preshape", 8: "Final shape, then fridge"}
-    steps = []
-    for no, name in names.items():
-        mine = [r for r in rows if r["step"] == no]
-        if mine:
-            mark = "" if all(r["known"] for r in mine) else "~"
-            steps.append(t(f"step{no}", name, f"{mark}{S.clock(mine[0]['start'])}–{S.clock(mine[-1]['end'])}"))
     loads = [t("load1", f"Bake load 1: {min(total, 14)} loaves" if total > 14 else f"Bake: {total} loaves")]
     if total > 14:
         loads.append(t("load2", f"Bake load 2: {total - 14} loaves"))
     return {"prep": {"before": [], "after": []},
             "dough": {"before": [t("levain_refresh", f"Refresh the levain{ready}"),
                                  t("levain_stiff", f"Make the stiff starter{make}")],
-                      "after": steps},
+                      "after": steps(con, cyc)},
             "bake": {"before": [t("oven", "Heat the oven"), t("fridge_out", "Take the loaves out of the fridge"), *loads],
                      "after": [t("log", "Count the loaves and fill in the bake log")]}}
 

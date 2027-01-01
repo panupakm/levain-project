@@ -8,7 +8,8 @@ def task_row(x, past):
     box = (f'<input type="checkbox" data-save="done" aria-label="{e(x["text"])}: done"'
            f'{" checked" if x["done"] else ""}{" disabled" if past else ""}>')
     when = f'<td class="num">{e(x["when"])}' if x["when"] else ""
-    return (f'<tr id="t-{x["key"]}" data-task="{x["key"]}"{" class=done" if x["done"] else ""}>'
+    live = ' data-live="1"' if x.get("live") else ""
+    return (f'<tr id="t-{x["key"]}" data-task="{x["key"]}"{live}{" class=done" if x["done"] else ""}>'
             f'<td colspan="{2 if x["when"] else 3}">{e(x["text"])}{when}<td class="tick"><label>{box}</label></tr>')
 
 

@@ -43,7 +43,9 @@ If a page has typed text, it shows a Refresh button instead of reloading. Change
 2. Ticked late? Type the real time under **Finished**, such as 1905. Clear it to undo the step.
 3. If two containers fall due together, the one due first goes first and the other follows it.
 4. **Next up** shows what comes next in every container. A warning appears if the last dough passes 02:30.
-5. Waits and working times come from the **Durations** page. The original Friday plan stays as it was.
+5. Walnut, pecan and sesame for multi-grain are weighed and baked on the Dough day. Each multi-grain container has its
+   own baking task, due before its Inclusions step. That time moves with the steps.
+6. Waits and working times come from the **Durations** page. The original Friday plan stays as it was.
 
 ## Upgrading from 2.0.0-sliceA.1
 

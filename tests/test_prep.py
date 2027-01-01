@@ -45,7 +45,7 @@ class Sheet(unittest.TestCase):
     def test_guide_is_weighed_to_the_count(self):
         self.assertEqual(self.rows()["Bread flour"]["guide"], 3136)       # 392.0 x 8
         self.assertEqual(self.rows(group=1)["Bread flour"]["guide"], 1112)  # 370.6 x 3
-        self.assertEqual(self.rows(group=1)["Walnut and pecan, before baking"]["guide"], 90)
+        self.assertEqual(self.rows("dough", 2)["Walnut and pecan, before baking"]["guide"], 90)
 
     def test_tick_uses_guide_and_typing_ticks(self):
         self.put("Bread flour", "done")
@@ -103,6 +103,28 @@ class Sheet(unittest.TestCase):
         self.assertIn("load 2: 14", P.tasks(self.con, self.c)["bake"]["before"][-1]["text"])
         P.set_task(self.con, self.c, "load2", True)
         self.assertEqual(P.progress(P.weights(self.con, self.c), P.tasks(self.con, self.c))["bake"], (1, 5))
+
+    def test_nuts_and_sesame_are_baked_on_the_dough_day(self):
+        nuts = ["Walnut and pecan, before baking", "Black and white sesame, before baking"]
+        self.assertFalse(set(nuts) & set(self.rows("prep", 1)))
+        self.assertEqual([self.rows("dough", 2)[n]["guide"] for n in nuts], [90, 39])
+        self.assertIn("Flax seed, before soaking", self.rows("prep", 1))
+        find = lambda: [x for x in P.tasks(self.con, self.c)["dough"]["before"] if x["key"].endswith("-nuts")]
+        self.plan({1: ("country", "8"), 2: ("multigrain", "3"), 4: ("multigrain", "7")})
+        a, b = find()
+        self.assertIn("container 2, and cool them before Inclusions by ", a["text"])
+        self.assertIn(": Walnut and pecan 210 g, Black and white sesame 91 g", b["text"])
+        self.assertIn(f"by {self.due()['b2-step3']}: Walnut and pecan 90 g, Black and white sesame 39 g", a["text"].replace("~", ""))
+        with at("2027-01-16T01:00:00"):
+            self.step("b2-step2", "20:15")  # an hour late
+        self.assertNotEqual(find()[0]["text"], a["text"])
+        self.assertIn(self.due()["b2-step3"], find()[0]["text"])
+        P.set_task(self.con, self.c, "b2-nuts", True)
+        self.assertEqual([x["done"] for x in find()], [True, False])
+        with at("2027-01-18T09:00:00"):
+            self.assertEqual([x["text"] for x in find()], ["Bake the nuts and sesame for container 2"])
+        self.plan({1: ("country", "8")})
+        self.assertEqual(find(), [])
 
     def due(self):
         return {x["key"]: x["due"].strip("~") or x["at"] for x in P.steps(self.con, self.c)}
@@ -278,10 +300,10 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(got[-1], ("Honey", 8))
         self.assertEqual(len(got), 11)
         with at("2027-01-14T10:00:00"):
-            w = P.weights(con, R.cycle(con, 1))["prep"]
-            nuts = next(r for r in w["groups"][0]["rows"] if r["name"].startswith("Walnut"))
+            w = P.weights(con, R.cycle(con, 1))
+            nuts = next(r for r in w["dough"]["groups"][1]["rows"] if r["name"].startswith("Walnut"))
             self.assertEqual((nuts["actual"], nuts["guide"], nuts["moved"]), (200, 240, True))
-            self.assertEqual([r["ingredient"] for r in w["left"]], ["Seeds"])
+            self.assertEqual([r["ingredient"] for r in w["prep"]["left"]], ["Seeds"])
 
     def test_flax_correction_keeps_an_owner_edit(self):
         for before, after in ((27, 17), (20, 20)):
@@ -295,6 +317,19 @@ class Upgrade(unittest.TestCase):
             con = db.connect(self.path)
             self.assertEqual({r["ingredient"]: r["grams_per_loaf"] for r in P.recipe(con, "multigrain")}["Flax seed, before soaking"], after)
             con.close()
+
+    def test_version_4_book_moves_the_nuts_once(self):
+        db.init(self.path)
+        con = db.connect(self.path)
+        self.addCleanup(con.close)
+        con.execute("UPDATE recipe_item SET day='prep' WHERE day='dough' AND (ingredient LIKE 'Walnut%' OR ingredient LIKE '%sesame%')")
+        con.execute("UPDATE recipe_item SET grams_per_loaf=27 WHERE ingredient LIKE 'Flax%'")  # the owner's own later choice
+        con.execute("PRAGMA user_version = 4")
+        con.commit()
+        db.init(self.path)
+        got = {r["ingredient"].split(",")[0]: (r["day"], r["grams_per_loaf"]) for r in P.recipe(con, "multigrain")}
+        self.assertEqual((got["Walnut and pecan"], got["Black and white sesame"]), (("dough", 30), ("dough", 13)))
+        self.assertEqual((got["Flax seed"], got["Sprouted sunflower"]), (("prep", 27), ("prep", 25)))
 
     def test_restoring_an_old_copy_upgrades_it(self):
         b = Backups(self.path)

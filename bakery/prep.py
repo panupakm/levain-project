@@ -272,6 +272,25 @@ def set_step(con, cyc, key, what, text, tick):
     con.execute("INSERT OR REPLACE INTO prep_task VALUES (?,?,?)", (cyc["id"], key, when.isoformat()))
 
 
+def nut_tasks(con, cyc, rows, t):
+    """One baking task per multi-grain container, due before its inclusions go in."""
+    out, past = [], R.is_past(cyc)
+    for b in R.batches(con, cyc["id"]):
+        if b["style"] != "multigrain":
+            continue
+        what = [f"{it['ingredient'].split(',')[0]} {show(g)} g" if g is not None else it["ingredient"].split(",")[0]
+                for it in recipe(con, b["style"])
+                if it["day"] == "dough" and re.search("walnut|pecan|sesame", it["ingredient"], re.I)
+                for g in [guide(it["grams_per_loaf"], b["loaves"])]]
+        add = next((x for x in rows if x["batch"] == b["batch_no"] and x["step"] == 3), None)
+        by = f" by {add['due']}" if add and add["due"] else ""
+        detail = "" if past else f", and cool them before Inclusions{by}: {', '.join(what)}"
+        x = t(f"b{b['batch_no']}-nuts", f"Bake the nuts and sesame for container {b['batch_no']}{detail}")
+        if x["done"] if past else what:
+            out.append({**x, "live": True})
+    return out
+
+
 def tasks(con, cyc):
     """{day: {"before": [...], "after": [...]}}; before/after = relative to the weighing tables."""
     plan = R.batches(con, cyc["id"])
@@ -287,10 +306,12 @@ def tasks(con, cyc):
     loads = [t("load1", f"Bake load 1: {min(total, 14)} loaves" if total > 14 else f"Bake: {total} loaves")]
     if total > 14:
         loads.append(t("load2", f"Bake load 2: {total - 14} loaves"))
+    rows = steps(con, cyc)
     return {"prep": {"before": [], "after": []},
             "dough": {"before": [t("levain_refresh", f"Refresh the levain{ready}"),
-                                 t("levain_stiff", f"Make the stiff starter{make}")],
-                      "after": steps(con, cyc)},
+                                 t("levain_stiff", f"Make the stiff starter{make}"),
+                                 *nut_tasks(con, cyc, rows, t)],
+                      "after": rows},
             "bake": {"before": [t("oven", "Heat the oven"), t("fridge_out", "Take the loaves out of the fridge"), *loads],
                      "after": [t("log", "Count the loaves and fill in the bake log")]}}
 

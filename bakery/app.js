@@ -55,7 +55,7 @@ function saveRow(tr, what) {
       if (res.ok && row) {
         for (const id of ["days", "txt", "next"]) document.getElementById(id)?.replaceWith(page.getElementById(id));
         // One finished step moves the others, so refresh them too, except a row being typed in or not saved.
-        for (const old of tr.dataset.step ? document.querySelectorAll("tr[data-step]") : []) {
+        for (const old of tr.dataset.step ? document.querySelectorAll("tr[data-step], tr[data-live]") : []) {
           const fresh = page.getElementById(old.id);
           if (old.id !== tr.id && fresh && !old.contains(document.activeElement) && !old.querySelector("[data-failed]")) old.replaceWith(fresh);
         }

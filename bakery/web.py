@@ -21,6 +21,7 @@ ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (CYCLE + "/schedule", V.schedule_page, None),
     (CYCLE + "/prep", W.prep_page, None),
     (CYCLE + "/prep/([a-z]+)", W.prep_page, W.prep_post),
+    (r"/recipes/(starter)", W.starter_page, W.starter_post),
     (f"/recipes/{STYLE}", W.recipe_page, W.recipe_post),
     (f"{CYCLE}/log/{STYLE}", V.log_page, V.log_post),
     (f"{CYCLE}/log/{STYLE}/correct/([a-z0-9_]+)", V.correct_page, V.correct_post),

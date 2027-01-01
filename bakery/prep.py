@@ -1,4 +1,5 @@
 """Preparation sheet: recipes, guide weights, and what was actually weighed."""
+import math
 import re
 from datetime import date, timedelta
 
@@ -75,7 +76,76 @@ def save_recipe(con, style, rows):
                         (sort, name, day, g, iid))
 
 
+# ---- stiff starter ----
+
+def starter_recipe(con):
+    return (con.execute("SELECT * FROM starter_part ORDER BY id").fetchall(),
+            con.execute("SELECT extra_percent FROM starter_setting").fetchone()[0])
+
+
+def save_starter(con, extra, parts):
+    """parts: {id: text}"""
+    pct = R.parse("", extra, "real", 0, 100, "Buffer")
+    if pct is None:
+        raise BookError("Buffer: enter a percentage, or 0 for none.")
+    con.execute("UPDATE starter_setting SET extra_percent=?", (round(pct, 1),))
+    for p in starter_recipe(con)[0]:
+        v = parse_weight(parts.get(p["id"], ""), p["ingredient"], 100)
+        if v is None:
+            raise BookError(f"{p['ingredient']}: enter how many parts to use.")
+        con.execute("UPDATE starter_part SET parts=? WHERE id=?", (v, p["id"]))
+
+
+def starter_split(need, parts, extra):
+    """{part id: grams}. Each is rounded up to a whole gram, so the total never falls short."""
+    whole = sum(p["parts"] for p in parts)
+    return {p["id"]: float(math.ceil(round(need * (1 + extra / 100) * p["parts"] / whole, 6))) for p in parts}
+
+
+def starter(con, cyc):
+    """What the doughs need and what to weigh for it. None = no recipe in the plan uses starter."""
+    need = sum(guide(i["grams_per_loaf"], b["loaves"]) or 0 for b in R.batches(con, cyc["id"])
+               for i in recipe(con, b["style"]) if re.search("starter|levain", i["ingredient"], re.I))
+    if not need:
+        return None
+    parts, extra = starter_recipe(con)
+    grams = starter_split(need, parts, extra)
+    return {"need": round(need, 1), "extra": extra, "parts": parts, "grams": grams, "total": sum(grams.values()),
+            "levain": sum(grams[p["id"]] for p in parts if p["ingredient"] == "Levain")}
+
+
+def starter_note(s):
+    """The one line that explains where the starter weights come from."""
+    return (f"{show(s['need'])} g for the doughs + {show(s['extra'])}% buffer, mixed "
+            f"{' : '.join(show(p['parts']) for p in s['parts'])} "
+            f"({' : '.join(p['ingredient'].lower() for p in s['parts'])}).")
+
+
+def starter_group(con, cyc):
+    recs = {r["part_id"]: r for r in
+            con.execute("SELECT * FROM starter_weight WHERE bake_cycle_id=? ORDER BY part_id", (cyc["id"],))}
+    if R.is_past(cyc):
+        rows = [sheet_row(i, r["ingredient"], r["guide_g"], r) for i, r in recs.items()]
+        return {"batch": 0, "title": "Stiff starter", "note": "", "style": "starter", "rows": rows} if rows else None
+    s = starter(con, cyc)
+    if not s:
+        return None
+    return {"batch": 0, "title": f"Stiff starter: make {show(s['total'])} g", "note": starter_note(s), "style": "starter",
+            "rows": [sheet_row(p["id"], p["ingredient"], s["grams"][p["id"]], recs.get(p["id"])) for p in s["parts"]]}
+
+
 # ---- the sheet ----
+
+def sheet_row(item, name, g, rec):
+    moved = bool(rec and rec["actual_g"] is not None and rec["guide_g"] != g)
+    return {"item": item, "name": name, "guide": g, "actual": rec["actual_g"] if rec else None,
+            "old_guide": rec["guide_g"] if moved else None, "moved": moved,
+            "done": bool(rec and rec["done"] and not moved)}
+
+
+def loaves_text(n):
+    return f"{n} {'loaf' if n == 1 else 'loaves'}"
+
 
 def weights(con, cyc):
     """{day: {"groups": [...], "left": [...]}}. left = weighed, but no longer in the plan."""
@@ -92,24 +162,23 @@ def weights(con, cyc):
             if past:  # a later recipe change must not rewrite an old sheet
                 continue
             used.add(key)
-            moved = bool(rec and rec["actual_g"] is not None and rec["guide_g"] != g)
-            rows[it["day"]].append({
-                "item": it["id"], "name": it["ingredient"], "guide": g,
-                "actual": rec["actual_g"] if rec else None, "old_guide": rec["guide_g"] if moved else None,
-                "moved": moved, "done": bool(rec and rec["done"] and not moved)})
+            rows[it["day"]].append(sheet_row(it["id"], it["ingredient"], g, rec))
         if past:
             for (no, iid), r in recs.items():
                 if no == b["batch_no"] and r["style"] == b["style"]:
                     used.add((no, iid))
-                    rows[r["day"]].append({"item": iid, "name": r["ingredient"], "guide": r["guide_g"],
-                                           "actual": r["actual_g"], "old_guide": None, "moved": False,
-                                           "done": bool(r["done"])})
+                    rows[r["day"]].append(sheet_row(iid, r["ingredient"], r["guide_g"], r))
         for d in DAYS:
             if rows[d]:
-                out[d]["groups"].append({"batch": b["batch_no"], "style": b["style"], "loaves": b["loaves"], "rows": rows[d]})
+                out[d]["groups"].append({
+                    "batch": b["batch_no"], "style": b["style"], "note": "", "rows": rows[d],
+                    "title": f"Container {b['batch_no']}: {STYLE_NAME[b['style']]}, {loaves_text(b['loaves'])}"})
     for key, r in recs.items():
         if key not in used and r["actual_g"] is not None:
             out[r["day"]]["left"].append(r)
+    first = starter_group(con, cyc)
+    if first:
+        out["dough"]["groups"].insert(0, first)
     return out
 
 
@@ -122,9 +191,9 @@ def tasks(con, cyc):
     def t(key, text, when=""):
         return {"key": key, "text": text, "when": when, "done": key in done}
 
-    # The levain to have ready is whatever the recipes call starter or levain.
-    need = sum(guide(i["grams_per_loaf"], b["loaves"]) or 0 for b in plan for i in recipe(con, b["style"])
-               if re.search("starter|levain", i["ingredient"], re.I))
+    s = None if R.is_past(cyc) else starter(con, cyc)  # a past sheet shows only what was recorded
+    ready = f": have at least {show(s['levain'])} g ready for the stiff starter" if s else ""
+    make = f": {show(s['total'])} g, weights below" if s else ""
     minutes = {r["stage"]: r["minutes"] for r in con.execute("SELECT stage, minutes FROM stage_duration")}
     rows = S.build({b["batch_no"]: b["style"] for b in plan}, minutes, cyc["mix_start"])
     names = {1: "Mix 1", 2: "Mix 2", 3: "Inclusions", 4: "Folds, step 4", 5: "Folds, step 5",
@@ -139,9 +208,8 @@ def tasks(con, cyc):
     if total > 14:
         loads.append(t("load2", f"Bake load 2: {total - 14} loaves"))
     return {"prep": {"before": [], "after": []},
-            "dough": {"before": [t("levain_refresh", "Refresh the levain"),
-                                 t("levain_stiff", "Make the stiff levain" +
-                                   (f": {show(round(need, 1))} g needed in total" if need else ""))],
+            "dough": {"before": [t("levain_refresh", f"Refresh the levain{ready}"),
+                                 t("levain_stiff", f"Make the stiff starter{make}")],
                       "after": steps},
             "bake": {"before": [t("oven", "Heat the oven"), t("fridge_out", "Take the loaves out of the fridge"), *loads],
                      "after": [t("log", "Count the loaves and fill in the bake log")]}}
@@ -171,27 +239,41 @@ def set_task(con, cyc, key, done):
         con.execute("DELETE FROM prep_task WHERE bake_cycle_id=? AND task=?", (cyc["id"], key))
 
 
+def settle(name, g, what, actual_text, tick):
+    """(actual grams, done) after a weight was typed or a box was tapped."""
+    actual = parse_weight(actual_text, name, 30000)
+    if what == "actual":
+        return actual, actual is not None
+    if tick and actual is None:
+        if g is None:
+            raise BookError("No guide weight is set. Type the weight you used.")
+        return g, True
+    if not tick and actual == g:
+        actual = None  # it only came from the tick
+    return actual, tick
+
+
 def set_weight(con, cyc, batch_no, item, what, actual_text, tick):
-    """what: 'actual' (a weight was typed) or 'done' (the box was tapped).
+    """batch_no 0 is the stiff starter. what: 'actual' (a weight was typed) or 'done' (the box was tapped).
 
     Typing a weight ticks the row. Ticking an empty row records the guide weight."""
     _open(cyc)
+    if batch_no == 0:
+        s = starter(con, cyc)
+        part = next((p for p in s["parts"] if p["id"] == item), None) if s else None
+        if not part:
+            raise BookError("The plan or recipe changed. Reload the page.")
+        g = s["grams"][item]
+        actual, done = settle(part["ingredient"], g, what, actual_text, tick)
+        con.execute("INSERT OR REPLACE INTO starter_weight VALUES (?,?,?,?,?,?,?)",
+                    (cyc["id"], item, part["ingredient"], g, actual, int(done), db.now().isoformat()))
+        return
     b = con.execute("SELECT * FROM batch WHERE bake_cycle_id=? AND batch_no=?", (cyc["id"], batch_no)).fetchone()
     it = con.execute("SELECT * FROM recipe_item WHERE id=? AND active=1", (item,)).fetchone()
     if not b or not it or it["style"] != b["style"]:
         raise BookError("The plan or recipe changed. Reload the page.")
     g = guide(it["grams_per_loaf"], b["loaves"])
-    actual = parse_weight(actual_text, it["ingredient"], 30000)
-    if what == "actual":
-        done = actual is not None
-    else:
-        done = tick
-        if tick and actual is None:
-            if g is None:
-                raise BookError("No guide weight is set. Type the weight you used.")
-            actual = g
-        elif not tick and actual == g:
-            actual = None  # it only came from the tick
+    actual, done = settle(it["ingredient"], g, what, actual_text, tick)
     con.execute("INSERT OR REPLACE INTO prep_weight VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (cyc["id"], batch_no, item, b["style"], b["loaves"], it["ingredient"], it["day"], g, actual,
                  int(done), db.now().isoformat()))
@@ -203,10 +285,10 @@ def plain_text(cyc, day, w, t):
     line = lambda x: f"[{'x' if x['done'] else ' '}] {x['text']}" + (f"  {x['when']}" if x["when"] else "")
     out += [line(x) for x in t[day]["before"]]
     for g in w[day]["groups"]:
-        out += ["", f"B{g['batch']} {STYLE_NAME[g['style']]}, {g['loaves']} loaves"]
+        out += ["", g["title"], *([g["note"]] if g["note"] else [])]
         for r in g["rows"]:
             used = f"  used {show(r['actual'])} g" if r["actual"] is not None else ""
             weight = f"{show(r['guide'])} g" if r["guide"] is not None else "not set"
-            out.append(f"[{'x' if r['done'] else ' '}] {r['name']:<26} {weight:>9}{used}")
+            out.append(f"[{'x' if r['done'] else ' '}] {r['name']:<38} {weight:>9}{used}")
     out += ["", *[line(x) for x in t[day]["after"]]]
     return "\n".join(out).strip()

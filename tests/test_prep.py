@@ -45,8 +45,7 @@ class Sheet(unittest.TestCase):
     def test_guide_is_weighed_to_the_count(self):
         self.assertEqual(self.rows()["Bread flour"]["guide"], 3136)       # 392.0 x 8
         self.assertEqual(self.rows(group=1)["Bread flour"]["guide"], 1112)  # 370.6 x 3
-        self.assertEqual(self.rows(group=1)["Nuts (walnut, pecan)"]["guide"], 90)
-        self.assertIsNone(self.rows(group=1)["Seeds"]["guide"])
+        self.assertEqual(self.rows(group=1)["Walnut and pecan, before baking"]["guide"], 90)
 
     def test_tick_uses_guide_and_typing_ticks(self):
         self.put("Bread flour", "done")
@@ -67,7 +66,8 @@ class Sheet(unittest.TestCase):
         for bad in ("abc", "nan", "-5", "0", "49,5", "99999"):
             with self.assertRaises(db.BookError, msg=bad):
                 self.put("Salt", "actual", bad)
-        seeds = self.rows(group=1)["Seeds"]["item"]
+        self.con.execute("UPDATE recipe_item SET grams_per_loaf=NULL WHERE ingredient LIKE 'Flax%'")
+        seeds = self.rows(group=1)["Flax seed, before soaking"]["item"]
         with self.assertRaises(db.BookError):
             P.set_weight(self.con, self.c, 2, seeds, "done", "", True)
         with self.assertRaises(db.BookError):  # ingredient of another style
@@ -94,7 +94,8 @@ class Sheet(unittest.TestCase):
 
     def test_tasks_for_each_day(self):
         t = P.tasks(self.con, self.c)
-        self.assertIn("531 g", t["dough"]["before"][1]["text"])  # 392 + 138.9
+        self.assertIn("559 g", t["dough"]["before"][1]["text"])  # (392 + 139) + 5%, rounded up
+        self.assertIn("at least 140 g ready", t["dough"]["before"][0]["text"])
         self.assertEqual(t["dough"]["after"][0]["when"], "18:00–18:30")
         self.assertEqual(len(t["dough"]["after"]), 8)
         self.assertNotIn("load2", [x["key"] for x in t["bake"]["before"]])
@@ -102,6 +103,51 @@ class Sheet(unittest.TestCase):
         self.assertIn("load 2: 14", P.tasks(self.con, self.c)["bake"]["before"][-1]["text"])
         P.set_task(self.con, self.c, "load2", True)
         self.assertEqual(P.progress(P.weights(self.con, self.c), P.tasks(self.con, self.c))["bake"], (1, 5))
+
+    def test_owner_weights_per_loaf(self):
+        def extras(style):
+            return [r["grams_per_loaf"] for r in P.recipe(self.con, style)][3:-3]
+        self.assertEqual(extras("country"), [])
+        self.assertEqual(extras("cranberry"), [90])
+        self.assertEqual(extras("multigrain"), [27, 25, 30, 13])
+        self.assertEqual(extras("cheese"), [40, 40, 20, 3])
+
+    def test_stiff_starter_is_2_1_1_with_5_percent_extra(self):
+        g = P.weights(self.con, self.c)["dough"]["groups"][0]
+        self.assertEqual([(r["name"], r["guide"]) for r in g["rows"]], [("Bread flour", 279), ("Water", 140), ("Levain", 140)])
+        self.assertIn("531 g for the doughs + 5% buffer, mixed 2 : 1 : 1", g["note"])
+        self.assertIn(g["note"], P.plain_text(self.c, "dough", P.weights(self.con, self.c), P.tasks(self.con, self.c)))
+        # the dough itself still gets the recipe weight, without the extra
+        self.assertEqual(self.rows("dough", 1)["Stiff starter"]["guide"], 392)
+
+    def test_stiff_starter_never_falls_short(self):
+        parts, extra = P.starter_recipe(self.con)
+        for need in range(1, 2000):
+            total = sum(P.starter_split(need, parts, extra).values())
+            self.assertTrue(need * 1.05 - 1e-6 <= total < need * 1.05 + 3, need)
+        self.assertEqual(list(P.starter_split(400, parts, 0).values()), [200, 100, 100])
+
+    def test_stiff_starter_actuals_and_recipe_change(self):
+        P.set_weight(self.con, self.c, 0, 1, "done", "", True)
+        P.set_weight(self.con, self.c, 0, 2, "actual", "150", False)
+        r = self.rows("dough")
+        self.assertEqual((r["Bread flour"]["actual"], r["Water"]["actual"], r["Water"]["done"]), (279, 150, True))
+        P.save_starter(self.con, "10", {1: "2", 2: "1", 3: "1"})
+        r = self.rows("dough")
+        self.assertEqual((r["Water"]["guide"], r["Water"]["actual"], r["Water"]["moved"]), (147, 150, True))
+        for extra, flour in (("", "2"), ("-1", "2"), ("nan", "2"), ("5", ""), ("5", "0"), ("5", "x")):
+            with self.assertRaises(db.BookError, msg=(extra, flour)):
+                P.save_starter(self.con, extra, {1: flour, 2: "1", 3: "1"})
+        with self.assertRaises(db.BookError):
+            P.set_weight(self.con, self.c, 0, 9, "done", "", True)
+        with at("2027-01-18T09:00:00"):
+            r = self.rows("dough")
+            self.assertEqual((list(r), r["Water"]["guide"], r["Water"]["actual"]), (["Bread flour", "Water"], 140, 150))
+
+    def test_no_starter_in_the_recipe(self):
+        self.con.execute("UPDATE recipe_item SET active=0 WHERE ingredient='Stiff starter'")
+        self.assertIsNone(P.starter(self.con, self.c))
+        self.assertEqual(P.tasks(self.con, self.c)["dough"]["before"][0]["text"], "Refresh the levain")
 
     def test_opens_on_the_right_day(self):
         for when, day in (("2027-01-10T09:00:00", "prep"), ("2027-01-14T23:00:00", "prep"), ("2027-01-15T09:00:00", "dough"),
@@ -146,6 +192,31 @@ class Upgrade(unittest.TestCase):
         db.init(self.path)
         self.assertEqual(self.version(self.path), db.VERSION)
 
+    def test_version_2_book_keeps_edits_and_weights(self):
+        with patch("bakery.db.VERSION", 2), patch("bakery.db.SCHEMA_3", "SELECT 1"), patch("bakery.db.apply_owner_weights"):
+            db.migrate(self.path)
+        con = db.connect(self.path)
+        self.addCleanup(con.close)
+        ids = {r["ingredient"]: r["id"] for r in con.execute("SELECT * FROM recipe_item WHERE style='multigrain'")}
+        con.execute("UPDATE recipe_item SET grams_per_loaf=380 WHERE id=?", (ids["Bread flour"],))
+        con.execute("INSERT INTO recipe_item (style, sort, ingredient, day, grams_per_loaf) VALUES ('multigrain',9,'Flax','prep',20)")
+        con.execute("INSERT INTO recipe_item (style, sort, ingredient, day, grams_per_loaf) VALUES ('multigrain',10,'Honey','dough',8)")
+        con.execute("INSERT INTO batch VALUES (1,1,'multigrain',8)")
+        for name, g in (("Nuts (walnut, pecan)", 200), ("Seeds", 300)):
+            con.execute("INSERT INTO prep_weight VALUES (1,1,?,'multigrain',8,?,'prep',?,?,1,'x')", (ids[name], name, g, g))
+        con.commit()
+        db.init(self.path)
+        got = [(r["ingredient"].split(",")[0], r["grams_per_loaf"]) for r in P.recipe(con, "multigrain")]
+        self.assertEqual(got[0], ("Bread flour", 380))
+        self.assertEqual(got[3:7], [("Flax seed", 27), ("Sprouted sunflower", 25), ("Walnut and pecan", 30), ("Black and white sesame", 13)])
+        self.assertEqual(got[-1], ("Honey", 8))
+        self.assertEqual(len(got), 11)
+        with at("2027-01-14T10:00:00"):
+            w = P.weights(con, R.cycle(con, 1))["prep"]
+            nuts = next(r for r in w["groups"][0]["rows"] if r["name"].startswith("Walnut"))
+            self.assertEqual((nuts["actual"], nuts["guide"], nuts["moved"]), (200, 240, True))
+            self.assertEqual([r["ingredient"] for r in w["left"]], ["Seeds"])
+
     def test_restoring_an_old_copy_upgrades_it(self):
         b = Backups(self.path)
         b.write("2027-01-16")
@@ -176,7 +247,16 @@ class Screens(WebBase):
         self.assertIn("1/3 done", html)
         self.assertEqual(self.req("/cycle/1/prep/prep", {"what": "actual", "batch": "1", "item": "1", "actual": "x"})[0], 400)
         self.assertEqual(self.req("/cycle/1/prep/monday")[0], 404)
-        self.assertIn("1/13 done", self.req("/cycle/1/prep/dough", {"task": "levain_refresh", "done": "1"})[1])
+        self.assertIn("1/16 done", self.req("/cycle/1/prep/dough", {"task": "levain_refresh", "done": "1"})[1])
+
+    def test_stiff_starter_recipe_page(self):
+        self.assertIn("263 g bread flour, 132 g water, 132 g levain", self.req("/recipes/starter")[1])
+        good = {"p_1": "2", "p_2": "1", "p_3": "1", "extra": "0"}
+        code, html = self.req("/recipes/starter", good)
+        self.assertEqual(code, 200)
+        self.assertIn("250 g bread flour, 125 g water, 125 g levain", html)
+        self.assertEqual(self.req("/recipes/starter", {**good, "p_1": "<b>"})[0], 400)
+        self.assertIn('href="/recipes/starter"', self.req("/recipes/country")[1])
 
     def test_recipe_edit_add_remove(self):
         page = {"i_7": "Bread flour", "g_7": "380", "d_7": "prep", "i_8": "Whole wheat flour", "g_8": "51", "d_8": "prep", "x_8": "on",

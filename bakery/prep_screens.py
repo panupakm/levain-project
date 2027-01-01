@@ -7,12 +7,14 @@ from .screens import NotFound, dates, e, flag, get_cycle, need_style, page, styl
 def task_row(x, past):
     box = (f'<input type="checkbox" data-save="done" aria-label="{e(x["text"])}: done"'
            f'{" checked" if x["done"] else ""}{" disabled" if past else ""}>')
+    when = f'<td class="num">{e(x["when"])}' if x["when"] else ""
     return (f'<tr id="t-{x["key"]}" data-task="{x["key"]}"{" class=done" if x["done"] else ""}>'
-            f'<td colspan="2">{e(x["text"])}<td class="num">{e(x["when"])}<td class="tick"><label>{box}</label></tr>')
+            f'<td colspan="{2 if x["when"] else 3}">{e(x["text"])}{when}<td class="tick"><label>{box}</label></tr>')
 
 
 def weight_row(r, g, past):
     name = e(r["name"])
+    where = f'container {g["batch"]}' if g["batch"] else "stiff starter"
     guide = f'{P.show(r["guide"])} g' if r["guide"] is not None else (
         "–" if past else f'<a href="/recipes/{g["style"]}">Not set</a>')
     note = ""
@@ -26,8 +28,8 @@ def weight_row(r, g, past):
         actual = f'{P.show(r["actual"])} g' if r["actual"] is not None else "–"
     else:
         actual = (f'<input type="text" inputmode="decimal" autocomplete="off" data-save="actual" '
-                  f'aria-label="{name}, actual grams, container {g["batch"]}" value="{P.show(r["actual"])}">')
-    box = (f'<input type="checkbox" data-save="done" aria-label="{name}, container {g["batch"]}: done"'
+                  f'aria-label="{name}, actual grams, {where}" value="{P.show(r["actual"])}">')
+    box = (f'<input type="checkbox" data-save="done" aria-label="{name}, {where}: done"'
            f'{" checked" if r["done"] else ""}{" disabled" if past else ""}>')
     return (f'<tr id="w-{g["batch"]}-{r["item"]}" data-batch="{g["batch"]}" data-item="{r["item"]}"'
             f'{" class=done" if r["done"] else ""}><td>{name}{note}<td class="num guide">{guide}'
@@ -57,7 +59,9 @@ def prep_page(app, con, args, form, err):
     task_head = "<th colspan=2>What to do<th class='num when'>Time<th class=tick>Done"
     body = table(task_head, "".join(task_row(x, past) for x in t[day]["before"]))
     for g in w[day]["groups"]:
-        body += f'<section><h2>Container {g["batch"]}: {e(STYLE_NAME[g["style"]])}, {g["loaves"]} {"loaf" if g["loaves"] == 1 else "loaves"}</h2>'
+        body += f'<section><h2>{e(g["title"])}</h2>'
+        if g["note"]:
+            body += f'<p class="dim">{e(g["note"])} <a class="noprint" href="/recipes/starter">Change</a></p>'
         body += table("<th>Weigh<th class=num>Guide<th class=num>Actual, g<th class=tick>Done",
                       "".join(weight_row(r, g, past) for r in g["rows"])) + "</section>"
     if t[day]["after"]:
@@ -108,6 +112,33 @@ def prep_post(app, con, args, form):
 NEW_ROWS = 2
 
 
+def recipe_tabs(style):
+    on = " aria-current=page" if style == "starter" else ""
+    return style_tabs("/recipes", style).removesuffix("</div>") + f'<a href="/recipes/starter"{on}>Stiff starter</a></div>'
+
+
+def starter_page(app, con, args, form, err):
+    parts, extra = P.starter_recipe(con)
+    rows = "".join(
+        f'<div class="row"><label for="p{p["id"]}">{e(p["ingredient"])}</label><span><input type="text" inputmode="decimal" '
+        f'id="p{p["id"]}" name="p_{p["id"]}" value="{e(form.get("p_%d" % p["id"], P.show(p["parts"])))}"> parts</span></div>'
+        for p in parts)
+    grams = P.starter_split(500, parts, extra)
+    example = ", ".join(f'{P.show(grams[p["id"]])} g {e(p["ingredient"].lower())}' for p in parts)
+    return page("Recipes", f"""<h1>Recipes: stiff starter</h1>{recipe_tabs("starter")}{flag(err)}
+<p>The Dough day adds up the stiff starter for all containers, adds the buffer, and splits it by these parts.</p>
+<form method="post" data-log="1">{rows}
+<div class="row"><label for="extra">Buffer: extra to make</label><span><input type="text" inputmode="decimal" id="extra" name="extra" value="{e(form.get("extra", P.show(extra) or "0"))}"> %</span></div>
+<p>With the saved recipe, doughs that need 500 g take <strong>{example}</strong>: {P.show(sum(grams.values()))} g in total.</p>
+<p class="dim">Each weight is rounded up to a whole gram. The starter per loaf is set in each bread's recipe. Anything already weighed is kept and marked for you to check.</p>
+<div class="save"><button>Save recipe</button></div></form>""")
+
+
+def starter_post(app, con, args, form):
+    P.save_starter(con, form.get("extra", ""), {n: form.get(f"p_{n}", "") for n in (1, 2, 3)})
+    return "/recipes/starter"
+
+
 def recipe_row(key, name, grams, day, removable, removed):
     opts = "".join(f'<option value="{d}"{" selected" if d == day else ""}>{label} day</option>'
                    for d, (label, _) in P.DAYS.items())
@@ -132,7 +163,7 @@ def recipe_page(app, con, args, form, err):
     total = sum(i["grams_per_loaf"] or 0 for i in items)
     unset = sum(i["grams_per_loaf"] is None for i in items)
     missing = f", not counting {unset} without a weight" if unset else ""
-    return page("Recipes", f"""<h1>Recipes: guide weight for one loaf</h1>{style_tabs("/recipes", style)}{flag(err)}
+    return page("Recipes", f"""<h1>Recipes: guide weight for one loaf</h1>{recipe_tabs(style)}{flag(err)}
 <p>The preparation sheet multiplies these by the loaves in each container. One {e(STYLE_NAME[style])} adds up to <strong>{P.show(round(total, 1))} g</strong>{missing}.</p>
 <p class="dim">Changes apply to every cycle that is not past. Anything already weighed is kept and marked for you to check.</p>
 <form method="post" data-log="1">{rows}<div class="save"><button>Save recipe</button></div></form>""")

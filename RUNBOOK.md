@@ -71,8 +71,11 @@ By hand, if the app will not start:
 - `stage_duration` has extra `wait_*` rows. Values labelled "placeholder" were not in the requirements.
 - Fewer than four batches keep the same clock times per batch number.
 
-- Recipe weights come from requirements section 4, rule 7. Cranberries, seeds, mixed cheese and Italian herbs have no
-  weight there, so they start as "Not set". The 30 g nut allowance is taken as per loaf.
+- Flour, water, salt and starter per loaf come from requirements section 4, rule 7. Cranberries, seeds, nuts, cheeses and
+  herbs are the owner's weights of 2027-01-01, per loaf, weighed before soaking or baking.
+- Stiff starter: 2 bread flour : 1 water : 1 levain, plus a 5% buffer on what the doughs need. Each weight is rounded up to
+  1 g. Change the parts or the buffer on **Recipes > Stiff starter**. The levain to have ready is the levain in that mix; it
+  does not include any kept back for the next refresh.
 - Flour, salt and inclusions are weighed on Thursday; starter and water on Friday. Each can be moved on Recipes.
 
 ## Tests

@@ -1,5 +1,6 @@
 """SQLite book: schema, opening rules, and the fixed Bangkok clock."""
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -110,7 +111,64 @@ CREATE TABLE prep_task (
   PRIMARY KEY (bake_cycle_id, task)
 );
 """
-VERSION = 2
+
+# Version 3: the stiff starter has its own recipe and weights.
+SCHEMA_3 = """
+CREATE TABLE starter_part (
+  id INTEGER PRIMARY KEY,
+  ingredient TEXT NOT NULL,
+  parts REAL NOT NULL CHECK (parts > 0)
+);
+CREATE TABLE starter_setting (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  extra_percent REAL NOT NULL CHECK (extra_percent >= 0)
+);
+CREATE TABLE starter_weight (
+  bake_cycle_id INTEGER NOT NULL REFERENCES bake_cycle(id),
+  part_id INTEGER NOT NULL REFERENCES starter_part(id),
+  ingredient TEXT NOT NULL,
+  guide_g REAL, actual_g REAL,
+  done INTEGER NOT NULL CHECK (done IN (0,1)),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (bake_cycle_id, part_id)
+);
+INSERT INTO starter_part VALUES (1, 'Bread flour', 2), (2, 'Water', 1), (3, 'Levain', 1);
+INSERT INTO starter_setting VALUES (1, 5);
+"""
+VERSION = 3
+
+# The owner's weights, 2027-01-01. style: (items replaced by these, [(matches, name, grams per loaf)])
+OWNER_WEIGHTS = {
+    "cranberry": ((), [("cranberr", "Cranberries, before soaking", 90.0)]),
+    "multigrain": (("seeds",), [
+        ("flax", "Flax seed, before soaking", 27.0),
+        ("sunflower", "Sprouted sunflower, before soaking", 25.0),
+        ("walnut|pecan", "Walnut and pecan, before baking", 30.0),
+        ("sesame", "Black and white sesame, before baking", 13.0)]),
+    "cheese": (("mixed cheese",), [
+        ("cheddar", "Cheddar", 40.0), ("mozz", "Mozzarella", 40.0),
+        ("parme", "Parmesan", 20.0), ("italian|herb", "Italian herbs", 3.0)]),
+}
+
+
+def apply_owner_weights(con):
+    """Reuse matching rows, so weights already recorded stay attached and get marked for a check."""
+    for style, (replaced, wanted) in OWNER_WEIGHTS.items():
+        old = con.execute("SELECT * FROM recipe_item WHERE style=? AND active=1 ORDER BY sort, id", (style,)).fetchall()
+        ids, gone = [], {r["id"] for r in old if r["ingredient"].casefold() in replaced}
+        for pattern, name, grams in wanted:
+            same = [r["id"] for r in old if r["id"] not in gone and re.search(pattern, r["ingredient"], re.I)]
+            if same:
+                con.execute("UPDATE recipe_item SET ingredient=?, grams_per_loaf=? WHERE id=?", (name, grams, same[0]))
+                ids.append(same[0])
+                gone.update(same)
+            else:
+                ids.append(con.execute("INSERT INTO recipe_item (style, sort, ingredient, day, grams_per_loaf) "
+                                       "VALUES (?,0,?,'prep',?)", (style, name, grams)).lastrowid)
+        con.executemany("UPDATE recipe_item SET active=0 WHERE id=?", [(i,) for i in gone if i not in ids])
+        rest = [r for r in old if r["id"] not in gone]
+        order = ([r["id"] for r in rest if r["day"] == "prep"] + ids + [r["id"] for r in rest if r["day"] != "prep"])
+        con.executemany("UPDATE recipe_item SET sort=? WHERE id=?", [(n, i) for n, i in enumerate(order)])
 
 
 def seed_recipes():
@@ -161,7 +219,8 @@ def migrate(path, keep_copy=True):
     """Bring an older book up to date, all or nothing. A copy of the old book is kept first."""
     con = connect(path)
     try:
-        if con.execute("PRAGMA user_version").fetchone()[0] >= VERSION:
+        had = con.execute("PRAGMA user_version").fetchone()[0]
+        if had >= VERSION:
             return
         if keep_copy:
             folder = path.parent / "backups"
@@ -174,10 +233,14 @@ def migrate(path, keep_copy=True):
         con.isolation_level = None
         con.execute("BEGIN IMMEDIATE")
         try:
-            for statement in SCHEMA_2.split(";\n"):
+            if had < 2:
+                for statement in SCHEMA_2.split(";\n"):
+                    con.execute(statement)
+                con.executemany("INSERT INTO recipe_item (style, sort, ingredient, day, grams_per_loaf) VALUES (?,?,?,?,?)",
+                                list(seed_recipes()))
+            for statement in SCHEMA_3.split(";\n"):
                 con.execute(statement)
-            con.executemany("INSERT INTO recipe_item (style, sort, ingredient, day, grams_per_loaf) VALUES (?,?,?,?,?)",
-                            list(seed_recipes()))
+            apply_owner_weights(con)
             con.execute(f"PRAGMA user_version = {VERSION}")
             con.execute("COMMIT")
         except BaseException:
@@ -216,7 +279,7 @@ def counts(path):
         have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         names = [("orders", "order"), ("customers", "customer"), ("cycles", "bake_cycle"),
                  ("bake records", "bake_record"), ("correction notes", "bake_note"),
-                 ("ingredient weights", "prep_weight")]
+                 ("ingredient weights", "prep_weight"), ("stiff starter weights", "starter_weight")]
         return {label: con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] if t in have else None
                 for label, t in names}
     finally:

@@ -76,6 +76,10 @@ If a page has typed text, it shows a Refresh button instead of reloading. Change
 6. One person, one record: a phone number can belong to one customer only. The same name, LINE name or Facebook name asks first.
    Two records of one person are joined with **Combine with another record** on the customer page.
 7. The bake's **Orders** page lists orders by delivery type and can be printed.
+8. **Orders > Prices and fees** holds the price of one loaf and the usual fee for each delivery type, in whole THB. Pick up is free.
+   A fee can be changed on one order. Saved orders keep their prices when the list changes; a loaf type added to an old order
+   later gets the current price. An order without a fee says **Fee not set** and its total says **+ fee**.
+9. Upgrading a 2.7.0 book gives its orders the prices 230 / 280 / 280 / 300. Their fees start as not set, except pick up.
 
 ## Upgrading to 2.6.0
 

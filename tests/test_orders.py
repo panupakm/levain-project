@@ -25,7 +25,7 @@ class Orders(unittest.TestCase):
         self.ann = O.add_customer(self.con, {"name": "Ann", "phone": "081 234 5678", "line": "ann.b"})
 
     def form(self, day="2027-01-16", **items):
-        extra = {k: items.pop(k) for k in ("delivery_type", "address", "wait", "token", "channel", "notes") if k in items}
+        extra = {k: items.pop(k) for k in ("delivery_type", "address", "wait", "token", "channel", "notes", "delivery_fee") if k in items}
         return {"channel": "line", "delivery_date": day, "delivery_type": "pickup", **extra, **{f"q_{s}": str(n) for s, n in items.items()}}
 
     def save(self, *a, oid=None, **k):
@@ -204,7 +204,63 @@ class Customers(unittest.TestCase):
         self.assertEqual(O.contacts(self.con, bob)["phone"], [])
 
 
+class Money(unittest.TestCase):
+    """Prices and delivery fees."""
+    setUp, form, save = Orders.setUp, Orders.form, Orders.save
+    PRICES = {"p_country": "250", "p_cranberry": "280", "p_multigrain": "280", "p_cheese": "300", "f_flash": "60"}
+
+    def money(self, oid):
+        return O.money(self.con, O.order(self.con, oid))
+
+    def test_total_has_the_fee_as_its_own_line(self):
+        self.assertEqual(self.money(self.save(country=2, cranberry=1, multigrain=1, cheese=1)), (1320, 0, 1320))
+        oid = self.save(country=1, delivery_type="flash", address="x")
+        self.assertEqual(self.money(oid), (230, None, 230))
+        self.save(country=1, delivery_type="flash", address="x", delivery_fee="45", oid=oid)
+        self.assertEqual(self.money(oid), (230, 45, 275))
+        self.save(country=1, delivery_fee="45", oid=oid)  # now picked up
+        self.assertEqual(self.money(oid), (230, 0, 230))
+        for bad in ("-1", "4.5", "x"):
+            with self.assertRaises(db.BookError):
+                self.save(country=1, delivery_type="flash", address="x", delivery_fee=bad)
+
+    def test_new_prices_leave_saved_orders_alone(self):
+        oid = self.save(country=2)
+        O.save_prices(self.con, self.PRICES)
+        self.assertEqual(self.money(oid)[0], 460)
+        self.save(country=3, cheese=1, oid=oid)
+        self.assertEqual(self.money(oid)[0], 3 * 230 + 300)
+        new = self.save(country=1, delivery_type="flash", address="x")
+        self.assertEqual(self.money(new), (250, 60, 310))
+        free = self.save(country=1, delivery_type="flash", address="x", delivery_fee="0")
+        self.assertEqual(self.money(free)[1], 0)
+        with self.assertRaisesRegex(db.BookError, "Mixed cheese: enter the price"):
+            O.save_prices(self.con, {**self.PRICES, "p_cheese": ""})
+
+    def test_past_order_can_still_get_its_fee(self):
+        oid = self.save(country=1, delivery_type="flash", address="x")
+        with at("2027-02-01T10:00:00"):
+            self.save(country=1, delivery_type="flash", address="x", delivery_fee="70", oid=oid)
+        self.assertEqual(self.money(oid), (230, 70, 300))
+
+
 class Upgrade(unittest.TestCase):
+    def test_version_7_orders_get_prices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "data" / "bakery.db"
+            with patch("bakery.db.VERSION", 7):
+                db.init(path)
+            con = db.connect(path)
+            con.execute("INSERT INTO bake_cycle VALUES (1,'2027-01-16','18:00','x')")
+            con.execute("INSERT INTO customer VALUES (1,'Ann',NULL,NULL,'x')")
+            for i, how in ((1, "pickup"), (2, "flash")):
+                con.execute('INSERT INTO "order" VALUES (?,1,1,\'line\',\'2027-01-16\',?,NULL,NULL,NULL,\'confirmed\',?,\'x\',\'x\')', (i, how, str(i)))
+                con.execute("INSERT INTO order_line VALUES (?,'cheese',2)", (i,))
+            con.commit()
+            db.init(path)
+            self.assertEqual([O.money(con, O.order(con, i)) for i in (1, 2)], [(600, 0, 600), (600, None, 600)])
+            con.close()
+
     def test_version_6_book_keeps_its_plan(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "data" / "bakery.db"
@@ -222,6 +278,23 @@ class Upgrade(unittest.TestCase):
 
 
 class Screens(WebBase):
+    def test_prices_and_fees_on_screen(self):
+        self.req("/orders/new", {"name": "Ann", "phone": "0811111111"})
+        order = {"channel": "line", "delivery_date": "2099-01-03", "delivery_type": "flash", "address": "x", "q_country": "5", "token": "a"}
+        _, html = self.req("/customers/1/order", order)
+        self.assertIn("Fee not set", html)
+        self.assertIn("1 order has no delivery fee yet", html)
+        _, html = self.req("/orders/1", {**order, "delivery_fee": "60"})
+        self.assertIn("Delivery 60<br><strong>1,210 THB</strong>", html)
+        self.assertIn("loaves 1,150 + delivery 60 = <strong>1,210 THB</strong>", html)
+        self.assertIn("1,210 THB", self.req("/customers/1")[1])
+        self.assertIn('value="230"', self.req("/prices")[1])
+        code, html = self.req("/prices", {**Money.PRICES, "p_country": "abc"})
+        self.assertEqual((code, 'value="abc"' in html), (400, True))
+        self.assertEqual(self.req("/prices", Money.PRICES)[0], 200)
+        self.assertIn("250 THB each", self.req("/customers/1/order")[1])
+        self.assertIn("230 THB each", self.req("/orders/1")[1])
+
     def test_order_from_start_to_handover(self):
         order = {"channel": "facebook", "delivery_date": "2099-01-03", "delivery_type": "jt", "address": "5 <b>Soi</b>", "q_country": "3", "token": "a"}
         code, html = self.req("/orders/new", {"name": "ป้า <i>", "phone": "0811111111", "facebook": "Pa"})

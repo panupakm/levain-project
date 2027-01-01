@@ -149,10 +149,30 @@ document.addEventListener("input", e => {
 // The address is only needed when the order is not picked up; tracking only for a carrier.
 function delivery() {
   const how = document.querySelector("[name=delivery_type]:checked")?.value;
-  for (const [id, show] of [["where", how && how !== "pickup"], ["track", ["flash", "jt", "other"].includes(how)]]) {
+  for (const [id, show] of [["where", how && how !== "pickup"], ["fee", how && how !== "pickup"], ["track", ["flash", "jt", "other"].includes(how)]]) {
     const el = document.getElementById(id);
     if (el) el.hidden = !show;
   }
 }
-document.addEventListener("change", e => { if (e.target.name === "delivery_type") delivery(); });
+// The usual fee follows the delivery type until another fee is typed.
+let usual = "";
+function total(changed) {
+  const box = document.querySelector("[data-fees]"), out = document.getElementById("sum");
+  if (!box || !out) return;
+  const how = document.querySelector("[name=delivery_type]:checked")?.value, fees = JSON.parse(box.dataset.fees);
+  const now = String((how && fees[how]) ?? "");
+  if (how && how !== "pickup") {
+    if (box.value === "" || (changed && box.value === usual)) box.value = now;
+    usual = now;
+  }
+  let goods = 0;
+  for (const q of document.querySelectorAll("[data-price]")) goods += (parseInt(q.value, 10) || 0) * q.dataset.price;
+  const fee = how === "pickup" ? 0 : box.value === "" ? null : Number(box.value), n = x => x.toLocaleString("en-US");
+  out.textContent = !goods ? "" : `Loaves ${n(goods)} + delivery ${fee === null ? "not set" : n(fee)} = ${n(goods + (fee || 0))} THB${fee === null ? " + fee" : ""}`;
+}
+document.addEventListener("change", e => { if (e.target.name === "delivery_type") { delivery(); total(true); } });
+document.addEventListener("input", e => { if (e.target.name !== "delivery_type" && e.target.id !== "delivery_fee") total(); });
+document.addEventListener("input", e => { if (e.target.id === "delivery_fee" && e.target.value !== "") total(); });
+document.addEventListener("focusout", e => { if (e.target.id === "delivery_fee") total(); });
 delivery();
+total();

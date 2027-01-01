@@ -327,6 +327,41 @@ def lines(con, oid):
     return {r["style"]: r["qty"] for r in con.execute("SELECT * FROM order_line WHERE order_id=?", (oid,))}
 
 
+def loaf_prices(con):
+    return {r["style"]: r["price"] for r in con.execute("SELECT * FROM loaf_price")}
+
+
+def line_prices(con, oid):
+    """{style: price of one loaf} as saved on the order."""
+    return {r["style"]: r["price"] for r in con.execute("SELECT * FROM order_line WHERE order_id=?", (oid,))}
+
+
+def usual_fees(con):
+    """{delivery type: THB, or None when not set}. Pick up is always free."""
+    saved = {r["delivery_type"]: r["fee"] for r in con.execute("SELECT * FROM usual_fee")}
+    return {k: 0 if k == "pickup" else saved.get(k) for k in DELIVERY}
+
+
+def save_prices(con, form):
+    for s, n in STYLE_NAME.items():
+        price = R.parse("", form.get(f"p_{s}", ""), "int", 1, 100000, n)
+        if price is None:
+            raise BookError(f"{n}: enter the price of one loaf.")
+        con.execute("UPDATE loaf_price SET price=? WHERE style=?", (price, s))
+    for k, n in DELIVERY.items():
+        if k != "pickup":
+            fee = R.parse("", form.get(f"f_{k}", ""), "int", 0, 100000, n)
+            con.execute("DELETE FROM usual_fee WHERE delivery_type=?", (k,))
+            if fee is not None:
+                con.execute("INSERT INTO usual_fee VALUES (?,?)", (k, fee))
+
+
+def money(con, o):
+    """(loaves, delivery fee or None when not set, total so far) in THB."""
+    goods = con.execute("SELECT COALESCE(SUM(qty * price), 0) FROM order_line WHERE order_id=?", (o["id"],)).fetchone()[0]
+    return goods, o["delivery_fee"], goods + (o["delivery_fee"] or 0)
+
+
 def loaves_text(items):
     return ", ".join(f"{items[s]} {n}" for s, n in STYLE_NAME.items() if items.get(s))
 
@@ -358,7 +393,11 @@ def read_order(con, cid, form, old=None):
             address = row and row["address"]
         if not address:
             raise BookError(f"{DELIVERY[how]}: choose or type the delivery address.")
-    return {"channel": form["channel"], "delivery_date": str(day), "delivery_type": how, "address": address,
+    fee = 0
+    if how != "pickup":
+        fee = R.parse("", form.get("delivery_fee", ""), "int", 0, 100000, "Delivery fee")
+        fee = usual_fees(con)[how] if fee is None else fee
+    return {"delivery_fee": fee, "channel": form["channel"], "delivery_date": str(day), "delivery_type": how, "address": address,
             "tracking": (clean(form.get("tracking", "")) or None) if how in CARRIERS else None,
             "notes": form.get("notes", "").strip() or None}, items
 
@@ -386,7 +425,7 @@ def save_order(con, cid, form, oid=None):
         if values["delivery_date"] != old["delivery_date"] or items != lines(con, oid):
             raise BookError("This bake is over, so the delivery date and loaves can no longer change.")
         con.execute('UPDATE "order" SET channel=:channel, delivery_type=:delivery_type, address=:address, tracking=:tracking, notes=:notes, '
-                    "updated_at=:now WHERE id=:id", {**values, "now": db.now().isoformat(), "id": oid})
+                    "delivery_fee=:delivery_fee, updated_at=:now WHERE id=:id", {**values, "now": db.now().isoformat(), "id": oid})
         return oid
     cyc = cycle_for(con, values["delivery_date"])
     befores = {c["id"]: (c, ordered(con, c["id"])) for c in (from_cyc, cyc) if c}
@@ -400,15 +439,16 @@ def save_order(con, cid, form, oid=None):
         raise BookError(reason)
     row = {**values, "customer_id": cid, "bake_cycle_id": cyc["id"], "status": "waiting" if reason else "confirmed",
            "now": db.now().isoformat(), "token": token or secrets.token_hex(8), "id": oid}
+    price = {**loaf_prices(con), **(line_prices(con, oid) if old else {})}  # loaves already on the order keep their price
     if old:
-        con.execute('UPDATE "order" SET bake_cycle_id=:bake_cycle_id, channel=:channel, delivery_date=:delivery_date, delivery_type=:delivery_type, '
+        con.execute('UPDATE "order" SET delivery_fee=:delivery_fee, bake_cycle_id=:bake_cycle_id, channel=:channel, delivery_date=:delivery_date, delivery_type=:delivery_type, '
                     "address=:address, tracking=:tracking, notes=:notes, status=:status, updated_at=:now WHERE id=:id", row)
         con.execute("DELETE FROM order_line WHERE order_id=?", (oid,))
     else:
-        oid = con.execute('INSERT INTO "order" (customer_id, bake_cycle_id, channel, delivery_date, delivery_type, address, tracking, notes, status, '
-                          "token, created_at, updated_at) VALUES (:customer_id, :bake_cycle_id, :channel, :delivery_date, :delivery_type, "
+        oid = con.execute('INSERT INTO "order" (delivery_fee, customer_id, bake_cycle_id, channel, delivery_date, delivery_type, address, tracking, notes, status, '
+                          "token, created_at, updated_at) VALUES (:delivery_fee, :customer_id, :bake_cycle_id, :channel, :delivery_date, :delivery_type, "
                           ":address, :tracking, :notes, :status, :token, :now, :now)", row).lastrowid
-    con.executemany("INSERT INTO order_line VALUES (?,?,?)", [(oid, s, n) for s, n in items.items()])
+    con.executemany("INSERT INTO order_line (order_id, style, qty, price) VALUES (?,?,?,?)", [(oid, s, n, price[s]) for s, n in items.items()])
     for c, before in befores.values():
         sync(con, R.cycle(con, c["id"]), before)
     return oid

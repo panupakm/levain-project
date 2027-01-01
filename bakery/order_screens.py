@@ -1,4 +1,5 @@
 """Screens for customers and orders."""
+import json
 import secrets
 
 from . import db, orders as O, records as R
@@ -45,6 +46,13 @@ def radios(name, legend, options, chosen):
     return (f'<fieldset class="pick"><legend>{e(legend)}</legend>' + "".join(
         f'<label><input type="radio" name="{name}" value="{e(v)}"{" checked" if str(v) == str(chosen) else ""}><span>{e(t)}</span></label>'
         for v, t in options) + "</fieldset>")
+
+
+def pay(con, o):
+    goods, fee, total = O.money(con, o)
+    if fee is None:
+        return f'Loaves {goods:,}<br>Delivery <span class="tag">Fee not set</span><br><strong>{total:,} THB + fee</strong>'
+    return f"Loaves {goods:,}<br>Delivery {fee:,}<br><strong>{total:,} THB</strong>"
 
 
 def people(con, rows, href):
@@ -106,9 +114,9 @@ def history(con, cid):
         return '<p class="dim">No orders yet.</p>'
     total = sum(sum(O.lines(con, o["id"]).values()) for o in rows if o["status"] == "confirmed")
     body = "".join(f'<tr><td><a href="/orders/{o["id"]}">{O.d_text(o["delivery_date"])}</a>{status_tag(con, o)}<td>{e(O.loaves_text(O.lines(con, o["id"])))}'
-                   f'<td>{e(O.DELIVERY[o["delivery_type"]])}<td>{e(O.CHANNELS[o["channel"]])}' for o in rows)
+                   f'<td>{e(O.DELIVERY[o["delivery_type"]])}, from {e(O.CHANNELS[o["channel"]])}<td class="pay">{pay(con, o)}' for o in rows)
     return (f'<p class="dim">{len(rows)} {"order" if len(rows) == 1 else "orders"}, {total} loaves confirmed.</p>'
-            f'<table class="orders"><thead><tr><th>Delivery date<th>Loaves<th>Delivery<th>From</thead><tbody>{body}</tbody></table>')
+            f'<table class="orders"><thead><tr><th>Delivery date<th>Loaves<th>Delivery<th>To pay</thead><tbody>{body}</tbody></table>')
 
 
 def customer_page(app, con, args, form, err):
@@ -194,7 +202,10 @@ def order_form(con, c, form, err, o=None):
     if not pick and len(saved) == 1:
         pick = saved[0]["id"]
     lock = " readonly" if past else ""
-    qty = "".join(f'<label>{e(n)}<input type="number" inputmode="numeric" min="0" max="32" name="q_{s}" value="{e(form.get(f"q_{s}", items.get(s, "")))}"{lock}></label>'
+    price = {**O.loaf_prices(con), **(O.line_prices(con, o["id"]) if o else {})}
+    fee = form.get("delivery_fee", "" if not o or o["delivery_fee"] is None else o["delivery_fee"])
+    fees = e(json.dumps(O.usual_fees(con)))
+    qty = "".join(f'<label>{e(n)}<small>{price[s]:,} THB each</small><input data-price="{price[s]}" type="number" inputmode="numeric" min="0" max="32" name="q_{s}" value="{e(form.get(f"q_{s}", items.get(s, "")))}"{lock}></label>'
                   for s, n in STYLE_NAME.items())
     wait = ""
     if err and err.startswith(O.NO_ROOM):
@@ -209,8 +220,11 @@ def order_form(con, c, form, err, o=None):
 <fieldset><legend>Loaves</legend><div class="qty">{qty}</div></fieldset>
 {radios("delivery_type", "Delivery", O.DELIVERY.items(), v("delivery_type"))}
 <div id="where">{radios("address_id", "Deliver to", places, pick) if places else ""}{area("address", "New address" if places else "Deliver to", form.get("address", ""))}<p class="dim">{fix}</p></div>
+<div id="fee">{field("delivery_fee", "Delivery fee, THB", fee, "number", f' inputmode="numeric" min="0" autocomplete="off" data-fees="{fees}"')}
+<p class="dim">Starts as the usual fee for this delivery type, if you set one. Change it here for this order only.</p></div>
 <div id="track">{field("tracking", "Tracking number", v("tracking"), extra=' autocomplete="off"')}</div>
 {area("notes", "Order notes", v("notes"))}
+<p id="sum" aria-live="polite"></p>
 <p class="save"><button>{"Save changes" if o and o["status"] != "cancelled" else "Put this order back" if o else "Save order"}</button></p></form>"""
 
 
@@ -259,8 +273,8 @@ def order_table(con, rows):
         note = f"<br><em>{e(o['notes'])}</em>" if o["notes"] else ""
         body += (f'<tr><td><a href="/orders/{o["id"]}">{e(c["name"])}</a><br>{e(phones) or "<span class=tag>No phone number</span>"}{status_tag(con, o)}'
                  f'<td>{e(O.loaves_text(O.lines(con, o["id"])))}<td>{O.d_text(o["delivery_date"])}<br><span class="dim">{e(how)}, from {e(O.CHANNELS[o["channel"]])}</span>'
-                 f'<td class="text">{e(o["address"] or "")}{note}')
-    return f'<table class="orders"><thead><tr><th>Customer<th>Loaves<th>Delivery<th>Where</thead><tbody>{body}</tbody></table>'
+                 f'<td class="text">{e(o["address"] or "")}{note}<td class="pay">{pay(con, o)}')
+    return f'<table class="orders"><thead><tr><th>Customer<th>Loaves<th>Delivery<th>Where<th>To pay</thead><tbody>{body}</tbody></table>'
 
 
 def bake_orders_page(app, con, args, form, err):
@@ -281,12 +295,18 @@ def bake_orders_page(app, con, args, form, err):
     sale, total = sum(want.values()), sum(have.values())
     table = (f'<table class="fit"><thead><tr><th>Loaf<th>Ordered<th>In the plan<th>Spare</thead><tbody>{fit}<tr><td><strong>Total</strong><td><strong>{sale}</strong>'
              f"<td><strong>{total}</strong><td><strong>{total - sale}</strong></tbody></table>") if fit else ""
+    sums = [O.money(con, o) for o in rows if o["status"] == "confirmed"]
+    unset = sum(fee is None for _, fee, _ in sums)
+    cash = (f'<p>Confirmed orders: loaves {sum(g for g, _, _ in sums):,} + delivery {sum(f or 0 for _, f, _ in sums):,} = '
+            f'<strong>{sum(t for _, _, t in sums):,} THB</strong></p>') if sums else ""
+    if unset:
+        cash += flag(f"{unset} {'order has' if unset == 1 else 'orders have'} no delivery fee yet, so this total is too low.")
     lock = O.lock_at(c["bake_date"])
     when = "Orders no longer change the plan: it was locked on" if O.locked(c) else "Orders change the plan until"
     return page("Orders", f"""<h1>Orders for {O.d_text(c["bake_date"])}</h1>{"" if R.is_past(c) else "".join(flag(w) for w in O.warnings(con, c))}
 <p class="noprint"><a class="button" href="/orders/new">Add order</a> <a class="button quiet" href="/cycle/{cid}">See the plan</a>
 <button type="button" class="quiet" data-print="1">Print</button></p>
-{table}<p class="dim">{when} {O.d_text(lock.date())}, {lock:%H:%M}. Ideal: {O.IDEAL_SALE} for sale and {O.IDEAL_SELF} spare for yourself.</p>{out or "<p>No orders yet.</p>"}""",
+{table}<p class="dim">{when} {O.d_text(lock.date())}, {lock:%H:%M}. Ideal: {O.IDEAL_SALE} for sale and {O.IDEAL_SELF} spare for yourself.</p>{cash}{out or "<p>No orders yet.</p>"}""",
                 crumbs_for(c, "Orders"))
 
 
@@ -297,4 +317,20 @@ def orders_page(app, con, args, form, err):
         n, wait = (sum(r["status"] == s for r in rows) for s in ("confirmed", "waiting"))
         out += (f'<div class="row"><a href="/cycle/{c["id"]}/orders">{e(dates(c))}</a><span class="dim">{n} {"order" if n == 1 else "orders"}, '
                 f'{sum(O.ordered(con, c["id"]).values())} loaves</span>{f"<span class=tag>{wait} waiting</span>" if wait else ""}</div>')
-    return page("Orders", f'<h1>Orders</h1><p><a class="button" href="/orders/new">Add order</a></p>{out or "<p>No orders yet.</p>"}')
+    return page("Orders", f'<h1>Orders</h1><p><a class="button" href="/orders/new">Add order</a> <a class="button quiet" href="/prices">Prices and fees</a></p>{out or "<p>No orders yet.</p>"}')
+
+
+def prices_page(app, con, args, form, err):
+    price, fees = O.loaf_prices(con), O.usual_fees(con)
+    box = lambda name, label, value: field(name, label, form.get(name, "" if value is None else value), "number", ' inputmode="numeric" min="0" autocomplete="off"')
+    return page("Prices and fees", f"""<h1>Prices and fees</h1>{flag(err)}
+<p class="dim">Whole THB. New orders use these. Orders already saved keep the prices and fee they have.</p>
+<form method="post" data-log><h2>One loaf</h2>{"".join(box(f"p_{s}", n, price[s]) for s, n in STYLE_NAME.items())}
+<h2>Usual delivery fee</h2><p class="dim">Pick up at home is free. Leave a box empty if there is no usual fee: the order then shows Fee not set until you enter one.</p>
+{"".join(box(f"f_{k}", n, fees[k]) for k, n in O.DELIVERY.items() if k != "pickup")}
+<p class="save"><button>Save prices and fees</button></p></form>""", [ORDERS, ("Prices and fees", None)])
+
+
+def prices_post(app, con, args, form):
+    O.save_prices(con, form)
+    return "/orders"

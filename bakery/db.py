@@ -246,7 +246,23 @@ CREATE TABLE plan_from_orders (
 );
 """
 
-VERSION = 7  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
+# Version 8: prices and delivery fees, whole THB. An order keeps the prices it was saved with.
+SCHEMA_8 = """
+CREATE TABLE loaf_price (
+  style TEXT PRIMARY KEY REFERENCES style(code),
+  price INTEGER NOT NULL CHECK (price > 0)
+);
+INSERT INTO loaf_price VALUES ('country',230), ('cranberry',280), ('multigrain',280), ('cheese',300);
+CREATE TABLE usual_fee (
+  delivery_type TEXT PRIMARY KEY,
+  fee INTEGER NOT NULL CHECK (fee >= 0)          -- no row: not set yet
+);
+ALTER TABLE order_line ADD COLUMN price INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "order" ADD COLUMN delivery_fee INTEGER;
+UPDATE order_line SET price = (SELECT p.price FROM loaf_price p WHERE p.style = order_line.style);
+UPDATE "order" SET delivery_fee = 0 WHERE delivery_type = 'pickup';
+"""
+VERSION = 8  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
 
 # The owner's weights, 2027-01-01. style: (items replaced by these, [(matches, name, grams per loaf)])
 OWNER_WEIGHTS = {
@@ -368,6 +384,10 @@ def migrate(path, keep_copy=True):
                     raise BookError("The upgrade found records that do not match. The book has not been changed.")
             if had < 7 <= VERSION:
                 for statement in SCHEMA_7.split(";\n"):
+                    if statement.strip():
+                        con.execute(statement)
+            if had < 8 <= VERSION:
+                for statement in SCHEMA_8.split(";\n"):
                     if statement.strip():
                         con.execute(statement)
             con.execute(f"PRAGMA user_version = {VERSION}")

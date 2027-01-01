@@ -74,3 +74,4 @@ fieldset{border:0;margin:18px 0;padding:0}legend{font-weight:600;padding:0;margi
 .fit td:not(:first-child),.fit th:not(:first-child){text-align:right}
 @media screen and (max-width:600px){.orders thead{display:none}.orders tr{display:block;padding:8px 0;border-bottom:1px solid var(--line)}.orders td{display:block;border:0;padding:2px 0}.orders td:empty{display:none}}
 .orders{table-layout:fixed}@media print{.orders th{font-size:12px}.orders tr{break-inside:avoid}}
+.qty small{display:block;color:var(--dim)}#sum{font-weight:600}.orders .pay{font-variant-numeric:tabular-nums}

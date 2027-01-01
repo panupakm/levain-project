@@ -134,13 +134,14 @@ class Book(unittest.TestCase):
     def test_rule_1_limits(self):
         with at("2027-01-10T10:00:00"):
             c = self.cyc("2027-01-16")
-            R.save(self.con, c, "b1", {"sold": "20"})
+            R.save(self.con, c, "b1", {"sold": "28"})
             with self.assertRaises(db.BookError):
                 R.save(self.con, c, "b4", {"sold": "5"})
             self.con.rollback()
             c = self.cyc("2027-01-16")
             R.save_plan(self.con, c, "18:00", {n: (s, "7") for n, s in FOUR.items()})
-            for bad in ({1: ("country", "9")}, {n: (s, "8") for n, s in FOUR.items()}, {1: ("country", "")}):
+            R.save_plan(self.con, c, "18:00", {n: (s, "8") for n, s in FOUR.items()})  # 32, the owner's maximum since 2.7.0
+            for bad in ({1: ("country", "9")}, {1: ("country", "")}):
                 with self.assertRaises(db.BookError):
                     R.save_plan(self.con, c, "18:00", bad)
             with self.assertRaises(db.BookError):

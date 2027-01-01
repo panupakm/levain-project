@@ -570,9 +570,9 @@ class Screens(WebBase):
         code, html = self.req("/cycle/1/quality", good)
         self.assertEqual(code, 200)
         self.assertIn("1 unaccounted in container 1", html)
-        code, html = self.req("/cycle/1/quality", {**good, "b2_sold": "24"})
+        code, html = self.req("/cycle/1/quality", {**good, "b2_sold": "27"})
         self.assertEqual(code, 400)
-        self.assertIn("the limit is 24", html)
+        self.assertIn("the most a bake holds is 32", html)
 
     def test_bake_day_settings(self):
         form = {k: str(v) for k, v in S.DEFAULTS.items()}

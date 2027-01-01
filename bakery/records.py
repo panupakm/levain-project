@@ -29,7 +29,7 @@ FIELDS = {
     "loaf_weight_post_bake_g": ("Baked loaf weight, g", "int", 0, 3000),
     "loaves_good": ("Good loaves baked", "int", 0, 28),
     "loaves_reject": ("Rejected loaves", "int", 0, 28),
-    "sold": ("Sold", "int", 0, 24),
+    "sold": ("Sold", "int", 0, 32),
     "kept_home": ("Kept at home", "int", 0, 28),
     "crust_score": ("Crust", "score", 1, 5),
     "crumb_score": ("Crumb", "score", 1, 5),
@@ -96,7 +96,7 @@ def keys(con, cid):
         str(r["id"]) for r in con.execute("SELECT id FROM bake_record WHERE bake_cycle_id=? AND batch_no IS NULL ORDER BY id", (cid,))]
 
 
-def save_plan(con, cyc, mix_start, slots):
+def save_plan(con, cyc, mix_start, slots, by_orders=False):
     """slots: {batch_no: (style, loaves_text)}; style '' = container not used."""
     if is_past(cyc) and batches(con, cyc["id"]):  # a past bake can still be entered once
         raise BookError("This cycle is past, so its plan can no longer change.")
@@ -114,12 +114,15 @@ def save_plan(con, cyc, mix_start, slots):
         if n is None:
             raise BookError(f"Enter the loaves in container {no}.")
         rows.append((cyc["id"], no, style, n))
-    total = sum(r[3] for r in rows)
-    if total > 28:
-        raise BookError(f"{total} loaves is over the oven ceiling of 28.")
     con.execute("UPDATE bake_cycle SET mix_start=? WHERE id=?", (mix_start, cyc["id"]))
     con.execute("DELETE FROM batch WHERE bake_cycle_id=?", (cyc["id"],))
     con.executemany("INSERT INTO batch VALUES (?,?,?,?)", rows)
+    if not by_orders:  # loaves the user took out by hand are no longer there for a cancellation to take out
+        for r in con.execute("SELECT * FROM plan_from_orders WHERE bake_cycle_id=?", (cyc["id"],)).fetchall():
+            left = min(r["loaves"], sum(n for _, _, s, n in rows if s == r["style"]))
+            con.execute("DELETE FROM plan_from_orders WHERE bake_cycle_id=? AND style=?", (cyc["id"], r["style"]))
+            if left:
+                con.execute("INSERT INTO plan_from_orders VALUES (?,?,?)", (cyc["id"], r["style"], left))
     # A record started before the plan changed follows its bread to the container that now holds it.
     recs = con.execute("SELECT id, style, batch_no FROM bake_record WHERE bake_cycle_id=? ORDER BY batch_no IS NULL, batch_no",
                        (cyc["id"],)).fetchall()
@@ -206,8 +209,8 @@ def load(con, cyc, key):
 
 def check_sold(con, cyc):
     total = sum(load(con, cyc, k)["current"]["sold"] or 0 for k in keys(con, cyc["id"]))
-    if total > 24:
-        raise BookError(f"Sold adds up to {total} across the containers; the limit is 24.")
+    if total > 32:
+        raise BookError(f"Sold adds up to {total} across the containers; the most a bake holds is 32.")
 
 
 def record_id(con, cyc, state):

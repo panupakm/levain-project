@@ -1,7 +1,7 @@
 # Sourdough shop
 
 Local web app for the bakery: backup and restore (R9), bake log (R1), Friday schedule (R2),
-and a preparation sheet with recipes and actual weights.
+a preparation sheet with recipes and actual weights, and customers and orders.
 Python 3.9 or newer, standard library only.
 
     python3 app.py            # then open http://localhost:8020
@@ -20,4 +20,4 @@ The `data/` folder is never committed, so back it up using the app's Backup page
 - `docs/requirements-v4.md`: requirements
 - `verdicts/`: one file per release, never edited
 
-Not built yet: R3 to R8. Schedule times marked `~` are placeholders until `recipes/process-v1-thu-sat.md` is supplied.
+Orders and customers were added in 2.7.0. Not built yet: R3, R5, R7, prices, fees and zones. Schedule times marked `~` are placeholders until `recipes/process-v1-thu-sat.md` is supplied.

@@ -1,0 +1,253 @@
+"""Customers, orders, and how orders fill the containers."""
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from bakery import db, orders as O, records as R
+from tests.test_slice_a import Web as WebBase, at
+
+NOW = "2027-01-04T10:00:00"
+
+
+class Orders(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "data" / "bakery.db"
+        clock = at(NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+        db.init(self.path)
+        self.con = db.connect(self.path)
+        self.addCleanup(self.con.close)
+        self.ann = O.add_customer(self.con, {"name": "Ann", "phone": "081 234 5678", "line": "ann.b"})
+
+    def form(self, day="2027-01-16", **items):
+        extra = {k: items.pop(k) for k in ("delivery_type", "address", "wait", "token", "channel", "notes") if k in items}
+        return {"channel": "line", "delivery_date": day, "delivery_type": "pickup", **extra, **{f"q_{s}": str(n) for s, n in items.items()}}
+
+    def save(self, *a, oid=None, **k):
+        return O.save_order(self.con, self.ann, self.form(*a, **k), oid)
+
+    def plan(self, day="2027-01-16"):
+        c = self.con.execute("SELECT * FROM bake_cycle WHERE bake_date=?", (day,)).fetchone()
+        return {b["batch_no"]: (b["style"], b["loaves"]) for b in R.batches(self.con, c["id"])} if c else None
+
+    def cyc(self, day="2027-01-16"):
+        return self.con.execute("SELECT * FROM bake_cycle WHERE bake_date=?", (day,)).fetchone()
+
+    def test_order_adds_the_bake_and_fills_containers(self):
+        self.save(country=5, cheese=2)
+        self.assertEqual(self.plan(), {1: ("country", 5), 2: ("cheese", 2)})
+        self.save("2027-01-17", country=6)  # Sunday delivery comes from the same Saturday bake
+        self.assertEqual(self.plan(), {1: ("country", 8), 2: ("cheese", 2), 3: ("country", 3)})
+        self.save("2027-01-22", country=1)  # Friday still belongs to the Saturday before
+        self.assertEqual(self.plan()[3], ("country", 4))
+        self.save("2027-01-23", country=1)
+        self.assertEqual(self.plan("2027-01-23"), {1: ("country", 1)})
+
+    def test_required_fields(self):
+        for bad in ({"channel": "fax"}, {"delivery_date": ""}, {"q_country": ""}, {"q_country": "x"}, {"delivery_type": ""}, {"delivery_type": "flash"}):
+            with self.assertRaises(db.BookError, msg=bad):
+                O.save_order(self.con, self.ann, {**self.form(country=1), **bad})
+        with self.assertRaises(db.BookError):
+            self.save("2027-01-01", country=1)
+
+    def test_batch_rule(self):
+        self.save(country=8, cranberry=8, multigrain=8)
+        self.assertEqual(O.warnings(self.con, self.cyc()), [])
+        self.save(cheese=2)
+        text = " ".join(O.warnings(self.con, self.cyc()))
+        self.assertIn("26 loaves ordered. The ideal is 24", text)
+        self.assertNotIn("in the plan. The ideal", text)
+        self.save(cheese=6)
+        self.assertIn("32 loaves in the plan", " ".join(O.warnings(self.con, self.cyc())))
+        with self.assertRaisesRegex(db.BookError, "33 loaves; the most is 32"):
+            self.save(country=1)
+
+    def test_one_type_per_container(self):
+        self.save(country=9, cranberry=1, multigrain=1)
+        before = self.plan()
+        with self.assertRaisesRegex(db.BookError, "need 5 containers and there are 4"):
+            self.save(cheese=1)
+        oid = self.save(cheese=1, wait="1")
+        self.assertEqual((O.order(self.con, oid)["status"], self.plan()), ("waiting", before))
+        self.assertFalse(O.has_room(self.con, O.order(self.con, oid)))
+        other = self.con.execute('SELECT MIN(id) FROM "order"').fetchone()[0]
+        self.save(country=8, cranberry=1, multigrain=1, oid=other)
+        self.assertTrue(O.has_room(self.con, O.order(self.con, oid)))
+        self.save(cheese=1, oid=oid)
+        self.assertEqual(O.order(self.con, oid)["status"], "confirmed")
+        self.assertIn(("cheese", 1), self.plan().values())
+
+    def test_hand_made_plan_is_covered_not_added_to(self):
+        c = R.cycle(self.con, R.add_cycle(self.con, "2027-01-16"))
+        R.save_plan(self.con, c, "19:00", {1: ("country", "8"), 2: ("cheese", "2")})
+        oid = self.save(country=6)
+        self.assertEqual(self.plan(), {1: ("country", 8), 2: ("cheese", 2)})
+        O.cancel(self.con, oid)
+        self.assertEqual(self.plan(), {1: ("country", 8), 2: ("cheese", 2)})
+        oid = self.save(country=10)
+        self.assertEqual(self.plan()[3], ("country", 2))
+        O.cancel(self.con, oid)
+        self.assertEqual(self.plan(), {1: ("country", 8), 2: ("cheese", 2)})
+        self.assertEqual(self.cyc()["mix_start"], "19:00")
+
+    def test_home_loaves_survive_a_cancellation(self):
+        oid = self.save(country=4)
+        R.save_plan(self.con, self.cyc(), "18:00", {1: ("country", "6")})
+        O.cancel(self.con, oid)
+        self.assertEqual(self.plan(), {1: ("country", 2)})
+
+    def test_change_moves_loaves_between_types_and_bakes(self):
+        oid = self.save(country=8)
+        self.save(country=3, cheese=4, oid=oid)
+        self.assertEqual(self.plan(), {1: ("country", 3), 2: ("cheese", 4)})
+        self.save("2027-01-30", country=3, cheese=4, oid=oid)
+        self.assertEqual((self.plan(), self.plan("2027-01-30")), ({}, {1: ("country", 3), 2: ("cheese", 4)}))
+        self.assertEqual(self.con.execute('SELECT COUNT(*) FROM "order"').fetchone()[0], 1)
+
+    def test_full_bake_can_swap_types(self):
+        a = self.save(country=8)
+        self.save(cranberry=8, multigrain=8, cheese=8)
+        self.save(cranberry=8, oid=a)
+        self.assertEqual(sorted(self.plan().values()), [("cheese", 8), ("cranberry", 8), ("cranberry", 8), ("multigrain", 8)])
+
+    def test_trimmed_plan_does_not_block_other_changes(self):
+        oid = self.save(country=8, notes="a")
+        R.save_plan(self.con, self.cyc(), "18:00", {1: ("country", "5"), 2: ("cheese", "8"), 3: ("cheese", "8"), 4: ("cheese", "8")})
+        self.assertIn("8 ordered but only 5", " ".join(O.warnings(self.con, self.cyc())))
+        self.save(country=8, notes="b", oid=oid)
+        self.save(cheese=2)
+        self.assertEqual(self.plan()[1], ("country", 5))
+
+    def test_locked_plan_is_left_alone(self):
+        self.save(country=4)
+        R.save_plan(self.con, self.cyc(), "18:00", {1: ("country", "6")})
+        with at("2027-01-14T18:00:00"):
+            oid = self.save(country=2)
+            with self.assertRaisesRegex(db.BookError, "locked on Thu 18:00"):
+                self.save(country=1)
+            O.cancel(self.con, oid)
+            self.assertEqual(self.plan(), {1: ("country", 6)})
+            self.assertEqual(O.suggest_delivery(self.con), "2027-01-23")
+        with at("2027-01-18T10:00:00"):
+            first = self.con.execute('SELECT MIN(id) FROM "order"').fetchone()[0]
+            self.save(country=4, notes="left at the door", oid=first)
+            with self.assertRaises(db.BookError):
+                self.save(country=5, oid=first)
+
+    def test_same_button_twice_is_one_order(self):
+        self.assertEqual(self.save(country=1, token="t"), self.save(country=1, token="t"))
+        self.assertEqual(self.plan(), {1: ("country", 1)})
+
+    def test_order_keeps_its_address(self):
+        oid = self.save(country=1, delivery_type="flash", address="12/3 ถนนสุขุมวิท\nกรุงเทพฯ")
+        a = O.addresses(self.con, self.ann)[0]
+        O.save_customer(self.con, self.ann, {"name": "Ann", f"a_{a['id']}": "9 New Road"})
+        self.assertEqual(O.order(self.con, oid)["address"], "12/3 ถนนสุขุมวิท\nกรุงเทพฯ")
+        self.assertEqual([x["address"] for x in O.addresses(self.con, self.ann)], ["9 New Road"])
+        O.save_order(self.con, self.ann, {**self.form(country=2, delivery_type="flash"), "address_id": "keep"}, oid)
+        self.assertIn("สุขุมวิท", O.order(self.con, oid)["address"])
+
+
+class Customers(unittest.TestCase):
+    """One person, one record."""
+    setUp, form, save, plan = Orders.setUp, Orders.form, Orders.save, Orders.plan
+
+    def test_phone_formats(self):
+        for text in ("081-234-5678", "+66 81 234 5678", "66812345678", "0066812345678", "+66 (0)81 234 5678"):
+            self.assertEqual(O.phone(text), "0812345678")
+        self.assertEqual(O.phone("+66 2 123 4567"), "021234567")
+        for bad in ("123", "call me"):
+            with self.assertRaises(db.BookError):
+                O.phone(bad)
+
+    def test_same_phone_is_never_a_second_record(self):
+        for extra in ({}, {"different": "1"}):
+            with self.assertRaisesRegex(db.BookError, "already have"):
+                O.add_customer(self.con, {"name": "Annie FB", "phone": "+66812345678", "facebook": "Annie B", **extra})
+        same = O.add_customer(self.con, {"name": "Annie FB", "phone": "+66812345678", "facebook": "Annie B", "use": str(self.ann)})
+        self.assertEqual((same, len(O.customers(self.con))), (self.ann, 1))
+        self.assertEqual(O.contacts(self.con, self.ann)["facebook"][0]["value"], "Annie B")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.con.execute("INSERT INTO customer_contact (customer_id, kind, value) VALUES (?, 'phone', '0812345678')", (self.ann,))
+
+    def test_same_display_name_asks_first(self):
+        for f in ({"name": "x", "line": "ANN.B"}, {"name": "ann"}):
+            with self.assertRaises(db.BookError):
+                O.add_customer(self.con, f)
+        self.assertNotEqual(O.add_customer(self.con, {"name": "ann", "different": "1"}), self.ann)
+
+    def test_merge_keeps_everything(self):
+        bob = O.add_customer(self.con, {"name": "Annie", "phone": "0899999999", "facebook": "Annie B", "address": "1 Road"})
+        O.save_order(self.con, bob, self.form(country=2))
+        self.save(cheese=1)
+        O.merge(self.con, self.ann, bob)
+        self.assertEqual([c["id"] for c in O.customers(self.con)], [self.ann])
+        self.assertEqual([r["value"] for r in O.contacts(self.con, self.ann)["phone"]], ["0812345678", "0899999999"])
+        self.assertEqual(O.addresses(self.con, self.ann)[0]["address"], "1 Road")
+        self.assertEqual(self.con.execute('SELECT COUNT(*) FROM "order" WHERE customer_id=?', (self.ann,)).fetchone()[0], 2)
+        self.assertEqual(self.plan(), {1: ("country", 2), 2: ("cheese", 1)})
+        for pair in ((self.ann, self.ann), (self.ann, bob), (bob, self.ann)):
+            with self.assertRaises(db.BookError):
+                O.merge(self.con, *pair)
+
+    def test_edit_cannot_take_another_phone(self):
+        bob = O.add_customer(self.con, {"name": "Bob", "phone": "0899999999"})
+        k = O.contacts(self.con, bob)["phone"][0]["id"]
+        with self.assertRaisesRegex(db.BookError, "already belongs to Ann"):
+            O.save_customer(self.con, bob, {"name": "Bob", f"k_{k}": "0812345678"})
+        O.save_customer(self.con, bob, {"name": "Bob", f"k_{k}": ""})
+        self.assertEqual(O.contacts(self.con, bob)["phone"], [])
+
+
+class Upgrade(unittest.TestCase):
+    def test_version_6_book_keeps_its_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "data" / "bakery.db"
+            with patch("bakery.db.VERSION", 6):
+                db.init(path)
+            con = db.connect(path)
+            con.execute("INSERT INTO bake_cycle VALUES (1,'2027-01-16','18:00','x')")
+            con.execute("INSERT INTO batch VALUES (1,1,'country',8)")
+            con.commit()
+            self.assertIsNone(db.counts(path)["orders"])
+            db.init(path)
+            self.assertEqual((db.counts(path)["orders"], db.counts(path)["customers"], db.counts(path)["cycles"]), (0, 0, 1))
+            self.assertEqual(con.execute("SELECT loaves FROM batch").fetchone()[0], 8)
+            con.close()
+
+
+class Screens(WebBase):
+    def test_order_from_start_to_handover(self):
+        order = {"channel": "facebook", "delivery_date": "2099-01-03", "delivery_type": "jt", "address": "5 <b>Soi</b>", "q_country": "3", "token": "a"}
+        code, html = self.req("/orders/new", {"name": "ป้า <i>", "phone": "0811111111", "facebook": "Pa"})
+        self.assertEqual(code, 200)
+        self.assertIn("Order for ป้า &lt;i&gt;", html)
+        code, html = self.req("/customers/1/order", order)
+        self.assertEqual(code, 200)
+        self.assertIn("5 &lt;b&gt;Soi", html)
+        self.assertIn("3 Country loaf", html)
+        self.assertIn("J&amp;T, from FB Messenger", html)
+        code, html = self.req("/orders/new", {"name": "Other", "phone": "+66811111111", "line": "pa"})
+        self.assertEqual(code, 400)
+        self.assertIn('name="use" value="1"', html)
+        self.assertNotIn('name="different"', html)
+        code, html = self.req("/customers/1/order", {**order, "q_country": "32", "token": "b"})
+        self.assertEqual(code, 400)
+        self.assertIn('name="wait"', html)
+        self.assertIn('value="32"', html)
+        code, html = self.req("/customers/1/order", {**order, "q_country": "32", "token": "b", "wait": "1"})
+        self.assertIn("Waiting (1)", html)
+        self.assertIn("1 order is waiting", self.req("/cycle/1")[1])
+        _, html = self.req("/customers/1")
+        self.assertIn("2 orders, 3 loaves confirmed", html)
+        self.assertIn('<a href="/cycle/1/orders">Orders</a>', self.req("/orders/1")[1])
+        self.assertIn("Cancelled (1)", self.req("/orders/1", {"cancel": "1"})[1])
+        for path in ("/orders", "/customers", "/orders/new", "/customers/new", "/customers/1/merge"):
+            self.assertEqual(self.req(path)[0], 200, path)
+        for path in ("/orders/99", "/customers/99", "/customers/1/merge/1", "/customers/99/order"):
+            self.assertEqual(self.req(path)[0], 404, path)

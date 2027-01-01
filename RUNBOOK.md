@@ -62,6 +62,21 @@ If a page has typed text, it shows a Refresh button instead of reloading. Change
    can be corrected with a note from the cycle page.
 6. An earlier bake can be entered afterwards: add its cycle, enter the plan once, then open each container.
 
+## Orders and customers
+
+1. **Orders > Add order**: pick the customer or add a new one, then enter where the order came from (LINE, FB Messenger, direct),
+   delivery date, loaves, and delivery: pick up at home, delivery at location, Flash, J&T or another carrier. Orders are typed
+   in; the app is not connected to LINE or Facebook.
+2. An order joins the bake on the Saturday on or before its delivery date. That cycle is added if it does not exist.
+3. Containers fill by themselves: first one that already holds that loaf, then an empty one. Loaves already in a plan made by hand
+   are used first. Cancelling takes out only loaves that orders put in.
+4. Rule: one loaf type per container, up to 8, so 32 at most. An order that does not fit is not saved unless **Save as waiting** is
+   pressed; it is then kept outside the plan. Above 24 ordered or 26 planned there is a warning only.
+5. From Thursday 18:00 orders no longer change the plan. An order is then accepted only if the plan has spare loaves of that type.
+6. One person, one record: a phone number can belong to one customer only. The same name, LINE name or Facebook name asks first.
+   Two records of one person are joined with **Combine with another record** on the customer page.
+7. The bake's **Orders** page lists orders by delivery type and can be printed.
+
 ## Upgrading to 2.6.0
 
 Old bake logs, one per style, move to the container that held that style. Ticks made on the old Bake day list are not carried over.
@@ -88,11 +103,14 @@ By hand, if the app will not start:
 2. Move `data/bakery.db` somewhere safe.
 3. Copy the chosen `data/backups/bakery-YYYY-MM-DD.db` to `data/bakery.db`.
 4. Run `python app.py --counts --book data/backups/bakery-YYYY-MM-DD.db`, then `python app.py --counts`.
-   The two lists must match. Orders and customers show "not in this book": they live in rc.5.
+   The two lists must match. A copy made before 2.7.0 shows "not in this book" for orders and customers. Orders kept in rc.5
+   are not in this app.
 5. Start the app.
 
 ## Rules the developer had to choose
 
+- The owner's rule of 2027-01-01 (ideal 24 + 2, maximum 32, warn) replaces requirements section 4 rule 1 (24 hard, oven 28).
+- The Thursday 18:00 lock comes from requirements section 4 rule 2. The 20:00 order close is not enforced.
 - A cycle becomes past, and append-only, when the Sunday after the bake ends. Filling a blank later is allowed
   and leaves a timestamped note.
 - "Complete" means every field except levain times, bulk end, issues and feedback.

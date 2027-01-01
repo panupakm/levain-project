@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from . import db, prep_screens as W, quality as Q, screens as V
+from . import db, order_screens as Z, prep_screens as W, quality as Q, screens as V
 from .db import BookError
 
 HERE = Path(__file__).parent
@@ -18,6 +18,16 @@ CYCLE, STYLE = r"/cycle/(\d{1,9})", r"([a-z]+)"
 ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (r"/", V.home, V.home_post),
     (CYCLE, V.cycle_page, V.cycle_post),
+    (CYCLE + "/orders", Z.bake_orders_page, None),
+    (r"/orders", Z.orders_page, None),
+    (r"/(orders)/new", Z.new_customer_page, Z.new_customer_post),
+    (r"/(customers)/new", Z.new_customer_page, Z.new_customer_post),
+    (r"/customers", Z.customers_page, None),
+    (r"/customers/(\d{1,9})", Z.customer_page, Z.customer_post),
+    (r"/customers/(\d{1,9})/merge", Z.merge_page, Z.merge_post),
+    (r"/customers/(\d{1,9})/merge/(\d{1,9})", Z.merge_check_page, Z.merge_post),
+    (r"/customers/(\d{1,9})/order", Z.new_order_page, Z.new_order_post),
+    (r"/orders/(\d{1,9})", Z.order_page, Z.order_post),
     (CYCLE + "/schedule", V.schedule_page, None),
     (CYCLE + "/prep", W.prep_page, None),
     (CYCLE + "/prep/([a-z]+)", W.prep_page, W.prep_post),

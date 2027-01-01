@@ -1,0 +1,300 @@
+"""Screens for customers and orders."""
+import secrets
+
+from . import db, orders as O, records as R
+from .db import STYLE_NAME
+from .screens import NotFound, crumbs_for, dates, e, flag, get_cycle, page
+
+CUSTOMERS, ORDERS = ("Customers", "/customers"), ("Orders", "/orders")
+# The Enter key presses the first button of a form; this keeps it from picking "Same person" or "Save as waiting".
+ENTER = '<button style="display:none" tabindex="-1" aria-hidden="true">Save</button>'
+GROUPS = [("pickup", ("pickup",)), ("dropoff", ("dropoff",)), ("carrier", O.CARRIERS)]
+
+
+def get_customer(con, cid):
+    c = O.customer(con, int(cid))
+    while c and c["merged_into"]:
+        c = O.customer(con, c["merged_into"])
+    if not c:
+        raise NotFound
+    return c
+
+
+def get_order(con, oid):
+    o = O.order(con, int(oid))
+    if not o:
+        raise NotFound
+    return o
+
+
+def about(con, c):
+    """Phone and names on one line."""
+    k = O.contacts(con, c["id"])
+    return ", ".join([r["value"] for r in k["phone"]] + [f"LINE {r['value']}" for r in k["line"]] + [f"Facebook {r['value']}" for r in k["facebook"]])
+
+
+def field(name, label, value="", kind="text", extra=""):
+    return f'<div class="field"><label for="{name}">{e(label)}</label><input id="{name}" name="{name}" type="{kind}" value="{e(value)}"{extra}></div>'
+
+
+def area(name, label, value=""):
+    return f'<div class="field"><label for="{name}">{e(label)}</label><textarea id="{name}" name="{name}">\n{e(value)}</textarea></div>'
+
+
+def radios(name, legend, options, chosen):
+    return (f'<fieldset class="pick"><legend>{e(legend)}</legend>' + "".join(
+        f'<label><input type="radio" name="{name}" value="{e(v)}"{" checked" if str(v) == str(chosen) else ""}><span>{e(t)}</span></label>'
+        for v, t in options) + "</fieldset>")
+
+
+def people(con, rows, href):
+    """A searchable list. href(customer) gives the address each name opens."""
+    if not rows:
+        return '<p class="dim">No customers yet.</p>'
+    items = "".join(f'<li data-text="{e(c["name"] + " " + about(con, c))}"><a href="{href(c)}">{e(c["name"])}<small>{e(about(con, c)) or "No phone number"}</small></a>'
+                    for c in rows)
+    return ('<div class="field"><label for="find">Search by name or phone</label><input id="find" type="search" data-find autocomplete="off"></div>'
+            f'<ul class="people">{items}</ul><p id="none" class="dim" hidden>No one matches.</p>')
+
+
+# ---- customers ----
+
+def customers_page(app, con, args, form, err):
+    return page("Customers", f"""<h1>Customers</h1>
+<p><a class="button" href="/customers/new">Add customer</a></p>{people(con, O.customers(con), lambda c: f"/customers/{c['id']}")}""")
+
+
+def new_customer_page(app, con, args, form, err):
+    """Adds a person; from Orders it first offers the people already in the book."""
+    ordering = args[0] == "orders"
+    found = ""
+    if err:
+        try:
+            who = O.matches(con, form)
+        except db.BookError:
+            who = []
+        for c, why, _ in who:
+            found += (f'<div class="row"><span><strong>{e(c["name"])}</strong><br><span class="dim">{e(about(con, c))}<br>{e(", ".join(why).capitalize())}</span></span>'
+                      f'<button name="use" value="{c["id"]}">Same person</button></div>')
+        if who and not who[0][2]:
+            found += '<p><button class="quiet" name="different" value="1">Someone else: add as new</button></p>'
+        elif who:
+            found += '<p class="dim">A phone number belongs to one customer only.</p>'
+    v = lambda k: form.get(k, "")
+    add = f"""<form method="post" data-log>{ENTER}{flag(err)}{found}
+{field("name", "Name", v("name"), extra=' autocomplete="off"')}{field("phone", "Phone number", v("phone"), "tel", ' autocomplete="off"')}
+{field("line", "LINE name", v("line"), extra=' autocomplete="off"')}{field("facebook", "Facebook name", v("facebook"), extra=' autocomplete="off"')}
+{area("address", "Delivery address", v("address"))}
+<p><button>{"Add and continue to the order" if ordering else "Add customer"}</button></p></form>"""
+    if not ordering:
+        return page("Add customer", f"<h1>Add customer</h1><p class='dim'>Only the name is needed. The rest can be added later.</p>{add}", [CUSTOMERS, ("Add customer", None)])
+    if err:
+        return page("Add order", f"<h1>New customer</h1>{add}", [ORDERS, ("Add order", "/orders/new"), ("New customer", None)])
+    rows = O.customers(con)
+    listed = people(con, rows, lambda c: f"/customers/{c['id']}/order") + "<h2>New customer</h2>" if rows else ""
+    return page("Add order", f"<h1>Who is the order for?</h1>{listed}<p class='dim'>Only the name is needed. The rest can be added later.</p>{add}", [ORDERS, ("Add order", None)])
+
+
+def new_customer_post(app, con, args, form):
+    cid = O.add_customer(con, form)
+    return f"/customers/{cid}" + ("/order" if args[0] == "orders" else "")
+
+
+def history(con, cid):
+    rows = con.execute('SELECT * FROM "order" WHERE customer_id=? ORDER BY delivery_date DESC, id DESC', (cid,)).fetchall()
+    if not rows:
+        return '<p class="dim">No orders yet.</p>'
+    total = sum(sum(O.lines(con, o["id"]).values()) for o in rows if o["status"] == "confirmed")
+    body = "".join(f'<tr><td><a href="/orders/{o["id"]}">{O.d_text(o["delivery_date"])}</a>{status_tag(con, o)}<td>{e(O.loaves_text(O.lines(con, o["id"])))}'
+                   f'<td>{e(O.DELIVERY[o["delivery_type"]])}<td>{e(O.CHANNELS[o["channel"]])}' for o in rows)
+    return (f'<p class="dim">{len(rows)} {"order" if len(rows) == 1 else "orders"}, {total} loaves confirmed.</p>'
+            f'<table class="orders"><thead><tr><th>Delivery date<th>Loaves<th>Delivery<th>From</thead><tbody>{body}</tbody></table>')
+
+
+def customer_page(app, con, args, form, err):
+    c = get_customer(con, args[0])
+    cid, v, parts = c["id"], lambda k, d="": form.get(k, d), ""
+    for kind, rows in O.contacts(con, cid).items():
+        label, t = O.CONTACTS[kind], "tel" if kind == "phone" else "text"
+        for i, r in enumerate(rows):
+            parts += field(f"k_{r['id']}", label if not i else f"{label} {i + 1}", v(f"k_{r['id']}", r["value"]), t)
+        if not rows:
+            parts += field(kind, label, v(kind), t)
+    spare = ""
+    for kind, rows in O.contacts(con, cid).items():
+        if rows:
+            spare += field(kind, "Another " + O.CONTACTS[kind].replace("Phone", "phone"), v(kind), "tel" if kind == "phone" else "text")
+    for i, a in enumerate(O.addresses(con, cid)):
+        parts += area(f"a_{a['id']}", f"Delivery address {i + 1}", v(f"a_{a['id']}", a["address"]))
+    parts += area("address", "Add a delivery address", v("address")) + area("notes", "Notes", v("notes", c["notes"] or ""))
+    more = f"<details><summary>Add another phone, LINE or Facebook name</summary>{spare}</details>" if spare else ""
+    return page(c["name"], f"""<h1>{e(c["name"])}</h1>{flag(err)}
+<p><a class="button" href="/customers/{cid}/order">Add order</a></p>
+<h2>Order history</h2>{history(con, cid)}
+<h2>Details</h2><form method="post" data-log>{field("name", "Name", v("name", c["name"]))}{parts}{more}
+<p class="dim">Clear a box to remove it. Orders already saved keep the address they had.</p><p><button>Save details</button></p></form>
+<h2>Recorded twice?</h2><p><a class="button quiet" href="/customers/{cid}/merge">Combine with another record</a></p>""", [CUSTOMERS, (c["name"], None)])
+
+
+def customer_post(app, con, args, form):
+    c = get_customer(con, args[0])
+    O.save_customer(con, c["id"], form)
+    return f"/customers/{c['id']}"
+
+
+def merge_page(app, con, args, form, err):
+    c = get_customer(con, args[0])
+    others = [x for x in O.customers(con) if x["id"] != c["id"]]
+    return page("Combine records", f"""<h1>Which record is also {e(c["name"])}?</h1>{flag(err)}
+<p class="dim">You can check both before anything changes.</p>{people(con, others, lambda x: f"/customers/{c['id']}/merge/{x['id']}")}""",
+                [CUSTOMERS, (c["name"], f"/customers/{c['id']}"), ("Combine records", None)])
+
+
+def merge_check_page(app, con, args, form, err):
+    a, b = get_customer(con, args[0]), get_customer(con, args[1])
+    if a["id"] == b["id"]:
+        raise NotFound
+    n = lambda c: con.execute('SELECT COUNT(*) FROM "order" WHERE customer_id=?', (c["id"],)).fetchone()[0]
+    col = lambda c: [c["name"], about(con, c) or "None", "\n\n".join(x["address"] for x in O.addresses(con, c["id"])) or "None", n(c)]
+    rows = "".join(f'<tr><th scope="row">{h}<td class="text">{e(x)}<td class="text">{e(y)}'
+                   for h, x, y in zip(("Name", "Contact", "Addresses", "Orders"), col(a), col(b)))
+    return page("Combine records", f"""<h1>Are these the same person?</h1>{flag(err)}
+<table><thead><tr><td><th>Keep<th>Move into it</thead><tbody>{rows}</tbody></table>
+<p>{e(b["name"])}'s orders, contacts and addresses move to {e(a["name"])}. This cannot be undone from this screen.</p>
+<form method="post"><input type="hidden" name="drop" value="{b["id"]}"><p><button>Combine into {e(a["name"])}</button>
+<a class="button quiet" href="/customers/{b["id"]}/merge/{a["id"]}">Keep {e(b["name"])} instead</a></p></form>""",
+                [CUSTOMERS, (a["name"], f"/customers/{a['id']}"), ("Combine records", None)])
+
+
+def merge_post(app, con, args, form):
+    drop = form.get("drop", "")
+    O.merge(con, int(args[0]), int(drop) if drop.isdigit() else 0)
+    return f"/customers/{int(args[0])}"
+
+
+# ---- orders ----
+
+def order_form(con, c, form, err, o=None):
+    """o: the order being changed. What was typed wins after an error."""
+    cid, items = c["id"], O.lines(con, o["id"]) if o else {}
+    past = o and R.is_past(R.cycle(con, o["bake_cycle_id"]))
+    last = con.execute('SELECT * FROM "order" WHERE customer_id=? ORDER BY id DESC LIMIT 1', (cid,)).fetchone()
+    have = O.contacts(con, cid)
+    guess = last["channel"] if last else "line" if have["line"] else "facebook" if have["facebook"] else ""
+    was = {**(dict(o) if o else {"channel": guess, "delivery_type": last["delivery_type"] if last else "", "delivery_date": O.suggest_delivery(con)})}
+    v = lambda k: form[k] if k in form else ("" if form and k in ("channel", "delivery_type", "address_id") else was.get(k) or "")
+    saved = O.addresses(con, cid)
+    places = [(a["id"], a["address"]) for a in saved]
+    pick = form.get("address_id") or next((a["id"] for a in saved if o and a["address"] == o["address"]), None)
+    if o and o["address"] and o["address"] not in [a["address"] for a in saved]:
+        places.insert(0, ("keep", o["address"]))
+        pick = pick or "keep"
+    if not pick and last and last["address"]:
+        pick = next((a["id"] for a in saved if a["address"] == last["address"]), None)
+    if not pick and len(saved) == 1:
+        pick = saved[0]["id"]
+    lock = " readonly" if past else ""
+    qty = "".join(f'<label>{e(n)}<input type="number" inputmode="numeric" min="0" max="32" name="q_{s}" value="{e(form.get(f"q_{s}", items.get(s, "")))}"{lock}></label>'
+                  for s, n in STYLE_NAME.items())
+    wait = ""
+    if err and err.startswith(O.NO_ROOM):
+        wait = ('<p><button name="wait" value="1" class="quiet">Save as waiting</button></p><p class="dim">A waiting order is kept but is not in the plan. '
+                "Nobody is told anything.</p>")
+    token = e(form.get("token") or secrets.token_hex(8))
+    fix = "Choose a saved address, or type a new one. A new one is added to the customer." if places else "It is added to the customer."
+    return f"""<form method="post" data-log>{ENTER}{flag(err)}{wait}<input type="hidden" name="token" value="{token}">
+{radios("channel", "Ordered through", O.CHANNELS.items(), v("channel"))}
+{field("delivery_date", "Delivery date", v("delivery_date"), "date", " required" + lock)}
+<p class="dim">The order joins the bake on the Saturday on or before this date. If there is no such bake yet, it is added.</p>
+<fieldset><legend>Loaves</legend><div class="qty">{qty}</div></fieldset>
+{radios("delivery_type", "Delivery", O.DELIVERY.items(), v("delivery_type"))}
+<div id="where">{radios("address_id", "Deliver to", places, pick) if places else ""}{area("address", "New address" if places else "Deliver to", form.get("address", ""))}<p class="dim">{fix}</p></div>
+<div id="track">{field("tracking", "Tracking number", v("tracking"), extra=' autocomplete="off"')}</div>
+{area("notes", "Order notes", v("notes"))}
+<p class="save"><button>{"Save changes" if o and o["status"] != "cancelled" else "Put this order back" if o else "Save order"}</button></p></form>"""
+
+
+def new_order_page(app, con, args, form, err):
+    c = get_customer(con, args[0])
+    return page("Add order", f"""<h1>Order for {e(c["name"])}</h1><p class="dim">{e(about(con, c)) or "No phone number"}</p>{order_form(con, c, form, err)}""",
+                [ORDERS, ("Add order", "/orders/new"), (c["name"], None)])
+
+
+def new_order_post(app, con, args, form):
+    c = get_customer(con, args[0])
+    return f"/cycle/{O.order(con, O.save_order(con, c['id'], form))['bake_cycle_id']}/orders"
+
+
+def status_tag(con, o):
+    if o["status"] == "waiting":
+        return f'<br><span class="tag">Waiting{". There is room now: open and save it" if O.has_room(con, o) else ""}</span>'
+    return '<br><span class="tag">Cancelled</span>' if o["status"] == "cancelled" else ""
+
+
+def order_page(app, con, args, form, err):
+    o = get_order(con, args[0])
+    c, cyc = get_customer(con, o["customer_id"]), R.cycle(con, o["bake_cycle_id"])
+    stop = ("" if o["status"] == "cancelled" else '<h2>Cancel</h2><form method="post"><p class="dim">The order stays in the history. '
+            'Its loaves leave the plan unless the plan is already locked.</p><p><button class="quiet" name="cancel" value="1">Cancel this order</button></p></form>')
+    return page("Order", f"""<h1>Order for {e(c["name"])}</h1>{status_tag(con, o).replace("<br>", "", 1)}
+<p class="dim">{e(about(con, c)) or "No phone number"}</p><p class="links"><a href="/customers/{c["id"]}">Customer and history</a></p>{order_form(con, c, form, err, o)}{stop}""",
+                crumbs_for(cyc, "Orders", "orders", c["name"]))
+
+
+def order_post(app, con, args, form):
+    o = get_order(con, args[0])
+    if form.get("cancel") == "1":
+        O.cancel(con, o["id"])
+    else:
+        O.save_order(con, o["customer_id"], form, o["id"])
+    return f"/cycle/{O.order(con, o['id'])['bake_cycle_id']}/orders"
+
+
+def order_table(con, rows):
+    body = ""
+    for o in rows:
+        c = get_customer(con, o["customer_id"])
+        phones = ", ".join(r["value"] for r in O.contacts(con, c["id"])["phone"])
+        how = O.DELIVERY[o["delivery_type"]] + (f", {o['tracking']}" if o["tracking"] else "")
+        note = f"<br><em>{e(o['notes'])}</em>" if o["notes"] else ""
+        body += (f'<tr><td><a href="/orders/{o["id"]}">{e(c["name"])}</a><br>{e(phones) or "<span class=tag>No phone number</span>"}{status_tag(con, o)}'
+                 f'<td>{e(O.loaves_text(O.lines(con, o["id"])))}<td>{O.d_text(o["delivery_date"])}<br><span class="dim">{e(how)}, from {e(O.CHANNELS[o["channel"]])}</span>'
+                 f'<td class="text">{e(o["address"] or "")}{note}')
+    return f'<table class="orders"><thead><tr><th>Customer<th>Loaves<th>Delivery<th>Where</thead><tbody>{body}</tbody></table>'
+
+
+def bake_orders_page(app, con, args, form, err):
+    c = get_cycle(con, args[0])
+    cid, out = c["id"], ""
+    rows = con.execute('SELECT * FROM "order" WHERE bake_cycle_id=? ORDER BY delivery_date, id', (cid,)).fetchall()
+    titles = {"pickup": "Pick up at home", "dropoff": "Delivery at location", "carrier": "Carriers"}
+    for key, kinds in GROUPS:
+        part = [o for o in rows if o["status"] == "confirmed" and o["delivery_type"] in kinds]
+        if part:
+            out += f"<h2>{titles[key]} ({len(part)})</h2>{order_table(con, part)}"
+    for status, title in (("waiting", "Waiting"), ("cancelled", "Cancelled")):
+        part = [o for o in rows if o["status"] == status]
+        if part:
+            out += f'<div class="noprint"><h2>{title} ({len(part)})</h2>{order_table(con, part)}</div>'
+    want, have = O.ordered(con, cid), O.planned(con, cid)
+    fit = "".join(f"<tr><td>{e(n)}<td>{want[s]}<td>{have[s]}<td>{have[s] - want[s]}" for s, n in STYLE_NAME.items() if want[s] or have[s])
+    sale, total = sum(want.values()), sum(have.values())
+    table = (f'<table class="fit"><thead><tr><th>Loaf<th>Ordered<th>In the plan<th>Spare</thead><tbody>{fit}<tr><td><strong>Total</strong><td><strong>{sale}</strong>'
+             f"<td><strong>{total}</strong><td><strong>{total - sale}</strong></tbody></table>") if fit else ""
+    lock = O.lock_at(c["bake_date"])
+    when = "Orders no longer change the plan: it was locked on" if O.locked(c) else "Orders change the plan until"
+    return page("Orders", f"""<h1>Orders for {O.d_text(c["bake_date"])}</h1>{"" if R.is_past(c) else "".join(flag(w) for w in O.warnings(con, c))}
+<p class="noprint"><a class="button" href="/orders/new">Add order</a> <a class="button quiet" href="/cycle/{cid}">See the plan</a>
+<button type="button" class="quiet" data-print="1">Print</button></p>
+{table}<p class="dim">{when} {O.d_text(lock.date())}, {lock:%H:%M}. Ideal: {O.IDEAL_SALE} for sale and {O.IDEAL_SELF} spare for yourself.</p>{out or "<p>No orders yet.</p>"}""",
+                crumbs_for(c, "Orders"))
+
+
+def orders_page(app, con, args, form, err):
+    out = ""
+    for c in con.execute('SELECT * FROM bake_cycle WHERE id IN (SELECT bake_cycle_id FROM "order") ORDER BY bake_date DESC').fetchall():
+        rows = con.execute('SELECT status FROM "order" WHERE bake_cycle_id=?', (c["id"],)).fetchall()
+        n, wait = (sum(r["status"] == s for r in rows) for s in ("confirmed", "waiting"))
+        out += (f'<div class="row"><a href="/cycle/{c["id"]}/orders">{e(dates(c))}</a><span class="dim">{n} {"order" if n == 1 else "orders"}, '
+                f'{sum(O.ordered(con, c["id"]).values())} loaves</span>{f"<span class=tag>{wait} waiting</span>" if wait else ""}</div>')
+    return page("Orders", f'<h1>Orders</h1><p><a class="button" href="/orders/new">Add order</a></p>{out or "<p>No orders yet.</p>"}')

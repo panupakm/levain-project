@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from html import escape
 from urllib.parse import quote
 
-from . import __version__, db, records as R, schedule as S
+from . import __version__, db, orders as O, records as R, schedule as S
 from .backup import KEEP
 from .db import BookError, STYLE_NAME
 
@@ -38,7 +38,7 @@ def page(title, body, crumbs=()):
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)}</title>
 <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
-<nav><a href="/">Cycles</a><a href="/history/country">History</a><a href="/recipes/country">Recipes</a><a href="/durations">Durations</a><a href="/backup">Backup</a></nav>
+<nav><a href="/">Cycles</a><a href="/orders">Orders</a><a href="/customers">Customers</a><a href="/history/country">History</a><a href="/recipes/country">Recipes</a><a href="/durations">Durations</a><a href="/backup">Backup</a></nav>
 <main>{trail(crumbs)}{body}</main></html>"""
 
 
@@ -118,13 +118,15 @@ def cycle_page(app, con, args, form, err):
         planner += (f'<div class="row"><label for="m">Friday mix starts</label><input id="m" type="time" name="mix_start" required '
                     f'value="{e(form.get("mix_start", c["mix_start"]))}"></div><p><button>Save and show preparation</button></p></form>')
     total = sum(b["loaves"] for b in plan.values())
-    over = flag(f"{total} loaves planned. That is more than 24 to sell plus 2 for home.") if total > 26 else ""
-    links = (f'<p><a class="button" href="/cycle/{cid}/prep">Preparation sheet</a> '
+    over = "".join(flag(w) for w in O.warnings(con, c)) if not past else ""
+    sale = sum(O.ordered(con, cid).values())
+    order_link = f'<a class="button quiet" href="/cycle/{cid}/orders">Orders ({sale} loaves)</a> '
+    links = (f'<p><a class="button" href="/cycle/{cid}/prep">Preparation sheet</a> {order_link}'
              f'<a class="button quiet" href="/cycle/{cid}/quality">Quality check</a> '
-             f'<a class="button quiet" href="/cycle/{cid}/schedule">Friday schedule</a></p>') if plan else ""
+             f'<a class="button quiet" href="/cycle/{cid}/schedule">Friday schedule</a></p>') if plan else f"<p>{order_link}</p>"
     log_part = f"<h2>What was recorded</h2>{logs}" if logs else ""
     plan_part = (f'<h2>Plan: {total} loaves</h2><p class="dim">Enter the style and loaves for each container, in mixing order. '
-                 f"One style per container, up to 8 loaves.</p>{over}{planner}")
+                 f"One style per container, up to 8 loaves. Orders add their loaves here by themselves until Thursday 18:00.</p>{over}{planner}")
     return page(dates(c), f"""<h1>{e(dates(c))}</h1>{flag(err)}
 {links}{log_part + plan_part if plan else plan_part + log_part}""", [("Cycles", "/"), (dates(c), None)])
 

@@ -196,7 +196,57 @@ CREATE TABLE quality_photo (
   added_at TEXT NOT NULL
 );
 """
-VERSION = 6  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
+
+# Version 7: customers and orders. Names follow requirements section 3.
+SCHEMA_7 = """
+CREATE TABLE customer (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL, notes TEXT,
+  merged_into INTEGER REFERENCES customer(id),   -- set when this was a second record of the same person
+  created_at TEXT NOT NULL
+);
+CREATE TABLE customer_contact (
+  id INTEGER PRIMARY KEY,
+  customer_id INTEGER NOT NULL REFERENCES customer(id),
+  kind TEXT NOT NULL CHECK (kind IN ('phone','line','facebook')),
+  value TEXT NOT NULL
+);
+CREATE UNIQUE INDEX one_person_per_phone ON customer_contact (value) WHERE kind = 'phone';
+CREATE TABLE customer_address (
+  id INTEGER PRIMARY KEY,
+  customer_id INTEGER NOT NULL REFERENCES customer(id),
+  address TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1))
+);
+CREATE TABLE "order" (
+  id INTEGER PRIMARY KEY,
+  customer_id INTEGER NOT NULL REFERENCES customer(id),
+  bake_cycle_id INTEGER NOT NULL REFERENCES bake_cycle(id),
+  channel TEXT NOT NULL CHECK (channel IN ('line','facebook','direct')),
+  delivery_date TEXT NOT NULL,
+  delivery_type TEXT NOT NULL CHECK (delivery_type IN ('pickup','dropoff','flash','jt','other')),
+  address TEXT,                                  -- a copy, so a later address change cannot rewrite it
+  tracking TEXT, notes TEXT,
+  status TEXT NOT NULL CHECK (status IN ('confirmed','waiting','cancelled')),
+  token TEXT NOT NULL UNIQUE,                    -- stops a double press saving twice
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE order_line (
+  order_id INTEGER NOT NULL REFERENCES "order"(id),
+  style TEXT NOT NULL REFERENCES style(code),
+  qty INTEGER NOT NULL CHECK (qty > 0),
+  PRIMARY KEY (order_id, style)
+);
+-- Loaves that orders put in the plan, so a cancellation takes out those and never the ones typed by hand.
+CREATE TABLE plan_from_orders (
+  bake_cycle_id INTEGER NOT NULL REFERENCES bake_cycle(id),
+  style TEXT NOT NULL REFERENCES style(code),
+  loaves INTEGER NOT NULL CHECK (loaves > 0),
+  PRIMARY KEY (bake_cycle_id, style)
+);
+"""
+
+VERSION = 7  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
 
 # The owner's weights, 2027-01-01. style: (items replaced by these, [(matches, name, grams per loaf)])
 OWNER_WEIGHTS = {
@@ -316,6 +366,10 @@ def migrate(path, keep_copy=True):
                         con.execute(statement)
                 if con.execute("PRAGMA foreign_key_check").fetchone():
                     raise BookError("The upgrade found records that do not match. The book has not been changed.")
+            if had < 7 <= VERSION:
+                for statement in SCHEMA_7.split(";\n"):
+                    if statement.strip():
+                        con.execute(statement)
             con.execute(f"PRAGMA user_version = {VERSION}")
             con.execute("COMMIT")
         except BaseException:

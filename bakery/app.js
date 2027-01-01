@@ -137,3 +137,22 @@ function showPicked(picker, real) {
     return fig;
   }));
 }
+
+// Customer search: hides the names that do not match.
+document.addEventListener("input", e => {
+  if (!("find" in e.target.dataset)) return;
+  const squash = s => s.toLowerCase().replace(/[\s-]/g, ""), want = squash(e.target.value);
+  let n = 0;
+  for (const li of document.querySelectorAll(".people li")) { li.hidden = !squash(li.dataset.text).includes(want); if (!li.hidden) n++; }
+  document.getElementById("none").hidden = n > 0;
+});
+// The address is only needed when the order is not picked up; tracking only for a carrier.
+function delivery() {
+  const how = document.querySelector("[name=delivery_type]:checked")?.value;
+  for (const [id, show] of [["where", how && how !== "pickup"], ["track", ["flash", "jt", "other"].includes(how)]]) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = !show;
+  }
+}
+document.addEventListener("change", e => { if (e.target.name === "delivery_type") delivery(); });
+delivery();

@@ -33,6 +33,20 @@ document.addEventListener("click", e => {
 });
 
 // Preparation sheet: each change saves itself; the server sends back the row as it now stands.
+// What is already saved is locked; Edit opens that row. Blank boxes stay open. Saved means: as the app sent it, not as typed since.
+function lockRows() {
+  for (const tr of document.querySelectorAll("#sheet tr:not([data-seen]), .sheet tr:not([data-seen])")) {
+    tr.dataset.seen = "1";
+    const kept = [...tr.querySelectorAll("[data-save]")].filter(x => !x.disabled && (x.type === "checkbox" ? x.defaultChecked : x.defaultValue.trim()));
+    if (!kept.length) continue;
+    for (const x of kept) x.disabled = true;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "quiet edit noprint"; b.textContent = "Edit";
+    b.setAttribute("aria-label", `Edit: ${(kept[0].getAttribute("aria-label") || tr.cells[0].querySelector("a")?.textContent || tr.cells[0].textContent).replace(/: done$/, "")}`);
+    b.onclick = () => { for (const x of kept) x.disabled = false; b.remove(); kept[0].focus(); };
+    tr.cells[0].append(b);
+  }
+}
 let queue = Promise.resolve();
 function saveRow(tr, what) {
   const box = tr.querySelector("[data-save=done]"), weight = tr.querySelector("[data-save=actual]");
@@ -63,8 +77,10 @@ function saveRow(tr, what) {
         if (!weight || now.querySelector("[data-save=actual]").value === sent) {  // not retyped meanwhile
           const focus = now.contains(document.activeElement) && document.activeElement.dataset.save;
           now.replaceWith(row);
-          if (focus) row.querySelector(`[data-save=${focus}]`).focus();
+          lockRows();
+          if (focus) (row.querySelector(`[data-save=${focus}]:enabled`) || row.querySelector(".edit"))?.focus();
         }
+        lockRows();
         dirty = !!document.querySelector("[data-failed]");
         return;
       }
@@ -138,6 +154,7 @@ function showNow(page) {
     const fresh = page.getElementById(old.id);
     if (fresh && !old.querySelector("[data-failed]")) old.replaceWith(fresh);
   }
+  lockRows();
   pressed = null;
   calm = Date.now() + 700;  // a double tap must not finish the next job too
   dirty = !!document.querySelector("[data-failed]");
@@ -280,7 +297,7 @@ if (location.pathname.endsWith("/print") && location.search === "?go=1") {
 
 document.addEventListener("keydown", e => {  // Enter moves to the next weight
   if (e.key !== "Enter" || e.target.dataset.save !== "actual" || e.target.tagName === "TEXTAREA") return;
-  const all = [...document.querySelectorAll("[data-save=actual]")];
+  const all = [...document.querySelectorAll("[data-save=actual]:enabled")];
   const next = all[all.indexOf(e.target) + 1];
   next ? next.focus() : e.target.blur();
 });
@@ -366,11 +383,11 @@ function total(changed) {
   }
   const bike = box.dataset.bikes.split(" ").includes(how);  // the fare is entered later
   const now = loaves && !bike ? String(rule.base + rule.extra * Math.max(0, loaves - rule.covers)) : "";
-  if (how && how !== "pickup" && (box.value === "" || (changed && box.value === usual))) box.value = now;
+  if (!box.matches(":disabled") && how && how !== "pickup" && (box.value === "" || (changed && box.value === usual))) box.value = now;
   usual = now;
   const n = x => x.toLocaleString("en-US"), fee = how && how !== "pickup" ? Number(box.value) : 0;
-  document.getElementById("usual").textContent = bike ? "" : loaves ? `Usual fee for ${loaves} ${loaves === 1 ? "loaf" : "loaves"}: ${n(Number(now))} THB.` : "";
-  document.getElementById("feehelp").textContent = bike ? "Leave it empty for now and enter it when you know the bike fare. The order shows Fee pending until then."
+  if (document.getElementById("usual")) document.getElementById("usual").textContent = bike ? "" : loaves ? `Usual fee for ${loaves} ${loaves === 1 ? "loaf" : "loaves"}: ${n(Number(now))} THB.` : "";
+  if (document.getElementById("feehelp")) document.getElementById("feehelp").textContent = bike ? "Leave it empty for now and enter it when you know the bike fare. The order shows Fee pending until then."
     : "Change it here for this order only. Leave it empty to use the usual fee.";
   out.textContent = !goods ? "" : bike && box.value === "" ? `Loaves ${n(goods)} + delivery pending = ${n(goods)} THB + bike fee`
     : `Loaves ${n(goods)} + delivery ${n(fee)} = ${n(goods + fee)} THB`;
@@ -418,3 +435,4 @@ document.addEventListener("change", e => {
 });
 window.addEventListener("pageshow", () => bakeDays());
 bakeDays();
+lockRows();

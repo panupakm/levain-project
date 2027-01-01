@@ -159,3 +159,14 @@ html{scroll-padding-bottom:calc(var(--nav) + 16px)}
 .key{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.85rem}.key span{background:none!important;color:var(--ink)!important;display:flex;align-items:center;gap:6px}
 .key span::before{content:"";width:14px;height:14px;border-radius:3px;border:2px solid var(--go)}.key .prep::before{background:var(--c3);border-color:var(--c3)}.key .dough::before{background:var(--c4);border-color:var(--c4)}.key .bake::before{border-color:var(--c2)}.key .on::before{background:var(--go)}
 .picked{font-weight:600;color:var(--warn)}.picked.yes{color:var(--ink)}
+/* Saved data: plain text until Edit is pressed. */
+.ro>fieldset{margin:0;min-width:0}:disabled{color:inherit;-webkit-text-fill-color:currentColor;opacity:1}
+.ro :is(input,select,textarea),tr :is(input,select,textarea):disabled{background:none;border-color:transparent;box-shadow:none;cursor:default}
+.ro :is(input,textarea):not([type=radio],[type=checkbox]),.ro select{padding-left:0;padding-right:0;appearance:none;-webkit-appearance:none}
+.ro input[type=number]{-moz-appearance:textfield}.ro input::-webkit-inner-spin-button,.ro input::-webkit-calendar-picker-indicator{display:none}
+.ro textarea{field-sizing:content;resize:none}.ro .cal .day:has(:disabled){opacity:1}
+.edit{min-height:44px;min-width:60px;padding:6px 12px;margin:4px 0 0;display:block}
+.ro .pick label:has(input:not(:checked)){display:none}.ro .pick input{display:none}
+/* A locked tick stays as clear as an open one. */
+input[type=checkbox]:disabled{appearance:none;-webkit-appearance:none;min-height:0;padding:0;border:2px solid var(--line)!important;border-radius:4px;display:inline-grid;place-content:center}
+input[type=checkbox]:disabled:checked{border-color:var(--go)!important}input[type=checkbox]:disabled:checked::before{content:"✓";color:var(--go);font-weight:700;font-size:1.25rem;line-height:1}

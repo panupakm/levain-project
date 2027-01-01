@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from . import db, orders as O, records as R
 from .db import STYLE_NAME
 from .screens import status_tag as stage_tag
-from .screens import NotFound, crumbs_for, dates, e, flag, get_cycle, page
+from .screens import ADD, NotFound, crumbs_for, dates, e, flag, get_cycle, page, saved_form
 
 CUSTOMERS, ORDERS = ("Customers", "/customers"), ("Orders", "/orders")
 # The Enter key presses the first button of a form; this keeps it from picking "Same person" or "Save as waiting".
@@ -145,13 +145,14 @@ def customer_page(app, con, args, form, err):
             spare += field(kind, "Another " + O.CONTACTS[kind].replace("Phone", "phone"), v(kind), "tel" if kind == "phone" else "text")
     for i, a in enumerate(O.addresses(con, cid)):
         parts += area(f"a_{a['id']}", f"Delivery address {i + 1}", v(f"a_{a['id']}", a["address"]))
-    parts += area("address", "Add a delivery address", v("address")) + area("notes", "Notes", v("notes", c["notes"] or ""))
-    more = f"<details><summary>Add another phone, LINE or Facebook name</summary>{spare}</details>" if spare else ""
+    parts += ADD.format(area("address", "Add a delivery address", v("address"))) + area("notes", "Notes", v("notes", c["notes"] or ""))
+    more = ADD.format(f"<details><summary>Add another phone, LINE or Facebook name</summary>{spare}</details>") if spare else ""
+    details = f"""<form method="post" data-log>{field("name", "Name", v("name", c["name"]))}{parts}{more}
+{ADD.format('<p class="dim">Clear a box to remove it. Orders already saved keep the address they had.</p>')}<p><button>Save details</button></p></form>"""
     return page(c["name"], f"""<h1>{e(c["name"])}</h1>{flag(err)}
 <p><a class="button" href="/customers/{cid}/order">Add order</a></p>
 <h2>Order history</h2>{history(con, cid)}
-<h2>Details</h2><form method="post" data-log>{field("name", "Name", v("name", c["name"]))}{parts}{more}
-<p class="dim">Clear a box to remove it. Orders already saved keep the address they had.</p><p><button>Save details</button></p></form>
+<h2>Details</h2>{saved_form(app, details, True, form)}
 <h2>Recorded twice?</h2><p><a class="button quiet" href="/customers/{cid}/merge">Combine with another record</a></p>""", [CUSTOMERS, (c["name"], None)])
 
 
@@ -212,7 +213,7 @@ def calendar(sat, chosen, shown, past):
             cells += f'<span class="day {kind}"{f""" role="img" aria-label="{O.d_text(d)}, {long}" """ if long else " aria-hidden=true"}>{num}{tag}</span>'
     week = "".join(f"<span>{n}</span>" for n in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"))
     return (f'<fieldset class="cal" data-bake="{sat}"{"" if shown else " hidden disabled"}><legend>Delivery date</legend>'
-            f'<p>Tap the day the <strong>customer gets the bread</strong>: {O.d_text(sat)} to {O.d_text(sat + timedelta(days=6))}.</p>'
+            + ADD.format(f'<p>Tap the day the <strong>customer gets the bread</strong>: {O.d_text(sat)} to {O.d_text(sat + timedelta(days=6))}.</p>') +
             f'<div class="week" aria-hidden="true">{week}</div><div class="days14">{cells}</div>'
             '<p class="key" aria-hidden="true"><span class="prep">Preparation</span><span class="dough">Dough</span><span class="bake">Bake</span><span class="can">Can deliver</span><span class="on">Delivery date</span></p>'
             '<p class="picked" aria-live="polite"></p></fieldset>')
@@ -280,9 +281,9 @@ def order_form(con, c, form, err, o=None):
 {bake_choice(con, form, o, past)}
 <fieldset><legend>Loaves</legend><div class="qty">{qty}</div></fieldset>
 {radios("delivery_type", "Delivery", O.DELIVERY.items(), v("delivery_type"))}
-<div id="where">{radios("address_id", "Deliver to", places, pick) if places else ""}{area("address", "New address" if places else "Deliver to", form.get("address", ""))}<p class="dim">{fix}</p></div>
+<div id="where">{radios("address_id", "Deliver to", places, pick) if places else ""}{ADD.format(area("address", "New address" if places else "Deliver to", form.get("address", "")) + f'<p class="dim">{fix}</p>')}</div>
 <div id="fee">{field("delivery_fee", "Delivery fee, THB", fee, "number", f' inputmode="numeric" min="0" autocomplete="off" data-rule="{rule}" data-bikes="{" ".join(O.BIKES)}"')}
-<p class="dim"><span id="usual"></span> <span id="feehelp">Change it here for this order only. Leave it empty to use the usual fee, or for a bike to enter it later.</span></p></div>
+{ADD.format('<p class="dim"><span id="usual"></span> <span id="feehelp">Change it here for this order only. Leave it empty to use the usual fee, or for a bike to enter it later.</span></p>')}</div>
 <div id="track">{field("tracking", "Tracking number or link", v("tracking"), extra=' autocomplete="off"')}</div>
 {area("notes", "Order notes", v("notes"))}
 <p id="sum" aria-live="polite"></p>
@@ -302,17 +303,17 @@ def new_order_post(app, con, args, form):
 
 def status_tag(con, o):
     if o["status"] == "waiting":
-        return f'<br><span class="tag">Waiting{". There is room now: open and save it" if O.has_room(con, o) else ""}</span>'
+        return f'<br><span class="tag">Waiting{". There is room now: open it, press Edit and save" if O.has_room(con, o) else ""}</span>'
     return '<br><span class="tag">Cancelled</span>' if o["status"] == "cancelled" else ""
 
 
 def order_page(app, con, args, form, err):
     o = get_order(con, args[0])
     c, cyc = get_customer(con, o["customer_id"]), R.cycle(con, o["bake_cycle_id"])
-    stop = ("" if o["status"] == "cancelled" else '<h2>Cancel</h2><form method="post"><p class="dim">The order stays in the history. '
+    stop = ("" if o["status"] == "cancelled" or not (app.edit or form) else '<h2>Cancel</h2><form method="post"><p class="dim">The order stays in the history. '
             'Its loaves leave the plan unless the plan is already locked.</p><p><button class="quiet" name="cancel" value="1">Cancel this order</button></p></form>')
     return page("Order", f"""<h1>Order for {e(c["name"])}</h1>{status_tag(con, o).replace("<br>", "", 1)}
-<p class="dim">{e(about(con, c)) or "No phone number"}</p><p class="links"><a href="/customers/{c["id"]}">Customer and history</a></p>{order_form(con, c, form, err, o)}{stop}""",
+<p class="dim">{e(about(con, c)) or "No phone number"}</p><p class="links"><a href="/customers/{c["id"]}">Customer and history</a></p>{saved_form(app, order_form(con, c, form, err, o), True, form)}{stop}""",
                 crumbs_for(cyc, "Orders", "orders", c["name"]))
 
 
@@ -389,12 +390,13 @@ def fee_text(r):
 def prices_page(app, con, args, form, err):
     price, rule = O.loaf_prices(con), O.fee_rule(con)
     box = lambda name, label, value: field(name, label, form.get(name, "" if value is None else value), "number", ' inputmode="numeric" min="0" autocomplete="off"')
-    return page("Prices and fees", f"""<h1>Prices and fees</h1>{flag(err)}
-<p class="dim">Whole THB. New orders use these. Orders already saved keep the prices and fee they have.</p>
-<form method="post" data-log><h2>One loaf</h2>{"".join(box(f"p_{s}", n, price[s]) for s, n in STYLE_NAME.items())}
+    boxes = f"""<form method="post" data-log><h2>One loaf</h2>{"".join(box(f"p_{s}", n, price[s]) for s, n in STYLE_NAME.items())}
 <h2>Delivery fee</h2><p class="dim">Used for delivery at location, Flash, J&amp;T and other carriers. Pick up at home is free. Bike delivery stays pending until you enter the fee on the order. Now: {e(fee_text(rule))}.</p>
 {"".join(box(k, n, rule[k]) for k, (n, _) in O.FEE_BOXES.items())}
-<p class="save"><button>Save prices and fees</button></p></form>""", [("More", "/more"), ("Prices and fees", None)], at="/prices")
+<p class="save"><button>Save prices and fees</button></p></form>"""
+    return page("Prices and fees", f"""<h1>Prices and fees</h1>{flag(err)}
+<p class="dim">Whole THB. New orders use these. Orders already saved keep the prices and fee they have.</p>
+{saved_form(app, boxes, True, form)}""", [("More", "/more"), ("Prices and fees", None)], at="/prices")
 
 
 def prices_post(app, con, args, form):

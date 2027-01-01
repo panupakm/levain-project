@@ -194,6 +194,22 @@ class Layout(test_now.Now):
         self.assertEqual(shown, fresh.inner_text(".finish strong"))
         self.assertIn("If you finish this step now", fresh.inner_text(".finish"))
 
+    def test_saved_row_locks_until_edit(self):
+        page = self.open(390, 664, "2027-01-15T18:00:00")
+        page.goto(self.base + URL + "/weigh")
+        row = page.locator("#" + page.locator("tr[data-batch]:has([data-save=actual])").first.get_attribute("id"))
+        box = row.locator("[data-save=actual]")
+        for grams in ("100", "120"):
+            self.assertTrue(box.is_enabled())
+            box.fill(grams)
+            box.blur()
+            row.locator(".edit").wait_for()
+            self.assertFalse(box.is_enabled())
+            page.reload()
+            self.assertEqual((box.input_value(), box.is_enabled()), (grams, False))
+            row.locator(".edit").click()
+        page.close()
+
     def test_every_page_clears_the_menu(self):
         self.req("/customers/new", {"name": "Anna"})
         for w, h in ((340, 664), (390, 664), (1000, 700), (1280, 800)):

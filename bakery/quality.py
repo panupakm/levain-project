@@ -4,7 +4,7 @@ import secrets
 
 from . import db, prep as P, records as R
 from .db import BookError, STYLE_NAME
-from .screens import NotFound, crumbs_for, dates, e, flag, get_cycle, page
+from .screens import NotFound, crumbs_for, dates, e, flag, get_cycle, page, saved_form
 
 SCORES = {"crust": ("Crust", "crust_score"), "crumb": ("Crumb", "crumb_score"), "overall": ("Overall", "overall_score")}
 COUNTS = {"loaves_good": "Good", "loaves_reject": "Reject", "sold": "Sold", "kept_home": "Kept"}
@@ -146,8 +146,8 @@ def check_table(rows, cid, past):
             f'<th class="note">Notes</th><th class="pics">Photos</th></tr></thead><tbody>{out}</tbody></table>')
 
 
-def count_form(con, c, form):
-    past, rows, editable = R.is_past(c), "", False
+def count_form(app, con, c, form):
+    past, rows, editable, saved = R.is_past(c), "", False, False
     for key in R.keys(con, c["id"]):
         s = R.load(con, c, key)
         if not s["batch"]:
@@ -159,16 +159,17 @@ def count_form(con, c, form):
             if past and val:
                 rows += f'<td><a href="/cycle/{c["id"]}/record/{key}">{val}</a>'
                 continue
-            editable = True
+            editable, saved = True, saved or bool(val)
             rows += (f'<td><input type="text" inputmode="numeric" name="{key}_{f}" aria-label="Container {e(name)}, {label.lower()}" '
                      f'value="{e(form.get(f"{key}_{f}", val))}"><input type="hidden" name="{key}_o_{f}" value="{e(form.get(f"{key}_o_{f}", val))}">')
         u = s["unaccounted"]
         if u:
             rows += f'<tr><td colspan="5" class="tag">{f"{u} unaccounted" if u > 0 else f"{-u} more sold or kept than baked"} in container {s["batch"]}'
     head = "".join(f"<th>{x}" for x in COUNTS.values())
-    return (f'<h2>Loaf count</h2><form method="post" data-log="1"><input type="hidden" name="form" value="counts">'
+    table = (f'<form method="post" data-log="1"><input type="hidden" name="form" value="counts">'
             f'<table class="counts"><thead><tr><th>Container{head}</thead><tbody>{rows}</tbody></table>'
             + ("<p><button>Save count</button></p>" if editable else "") + "</form>")
+    return "<h2>Loaf count</h2>" + saved_form(app, table, saved, form)
 
 
 def quality_page(app, con, args, form, err):
@@ -183,7 +184,7 @@ def quality_page(app, con, args, form, err):
     return page("Quality check", f"""<h1>Preparation for {e(dates(c).split(" to ")[1])}</h1>{day_tabs(con, c, "bake")}{sub_tabs(con, cid, "quality")}{flag(err)}
 <h2>Check a loaf</h2><p class="dim">Add one entry for each loaf you look at. Scores go from 1 (poor) to 5 (best).</p>
 <form method="post" enctype="multipart/form-data" data-log="1">{check_fields(con, cid, {} if counting else form)}{PHOTO_PICKER}<p><button>Save this loaf</button></p></form>
-{done}{count_form(con, c, form if counting else {})}
+{done}{count_form(app, con, c, form if counting else {})}
 <p class="links"><a href="/history/{R.batches(con, cid)[0]["style"]}">Compare with earlier bakes</a></p>""", crumbs_for(c, "Preparation sheet"))
 
 

@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 
 from . import db, prep as P, quality as Q, records as R, schedule as S
 from .db import BookError, STYLE_NAME
-from .screens import NotFound, crumbs_for, dates, e, flag, get_cycle, need_style, page, style_tabs
+from .screens import ADD, NotFound, crumbs_for, dates, e, flag, get_cycle, need_style, page, saved_form, style_tabs
 
 
 def task_row(x, past):
@@ -359,13 +359,14 @@ def starter_page(app, con, args, form, err):
         for p in parts)
     grams = P.starter_split(500, parts, extra)
     example = ", ".join(f'{P.show(grams[p["id"]])} g {e(p["ingredient"].lower())}' for p in parts)
-    return page("Recipes", at="/recipes/country", body=f"""<h1>Recipes: stiff starter</h1>{recipe_tabs("starter")}{flag(err)}
-<p>The Dough day adds up the stiff starter for all containers, adds the buffer, and splits it by these parts.</p>
-<form method="post" data-log="1">{rows}
+    boxes = f"""<form method="post" data-log="1">{rows}
 <div class="row"><label for="extra">Buffer: extra to make</label><span><input type="text" inputmode="decimal" id="extra" name="extra" value="{e(form.get("extra", P.show(extra) or "0"))}"> %</span></div>
 <p>With the saved recipe, doughs that need 500 g take <strong>{example}</strong>: {P.show(sum(grams.values()))} g in total.</p>
 <p class="dim">Each weight is rounded up to a whole gram. The starter per loaf is set in each bread's recipe. Anything already weighed is kept and marked for you to check.</p>
-<div class="save"><button>Save recipe</button></div></form>""")
+<div class="save"><button>Save recipe</button></div></form>"""
+    return page("Recipes", at="/recipes/country", body=f"""<h1>Recipes: stiff starter</h1>{recipe_tabs("starter")}{flag(err)}
+<p>The Dough day adds up the stiff starter for all containers, adds the buffer, and splits it by these parts.</p>
+{saved_form(app, boxes, True, form)}""")
 
 
 def starter_post(app, con, args, form):
@@ -378,6 +379,7 @@ def recipe_row(key, name, grams, day, removable, removed):
                    for d, (label, _) in P.DAYS.items())
     who = e(name) or "New ingredient"
     gone = (f'<label><input type="checkbox" name="x_{key}"{" checked" if removed else ""}> Remove</label>' if removable else "")
+    gone = ADD.format(gone)
     return (f'<div class="row recipe"><input type="text" name="i_{key}" aria-label="Ingredient" placeholder="Add an ingredient" value="{e(name)}">'
             f'<span><input type="text" inputmode="decimal" name="g_{key}" aria-label="{who}, grams per loaf" placeholder="Not set" value="{e(grams)}"> g</span>'
             f'<select name="d_{key}" aria-label="{who}, day">{opts}</select>{gone}</div>')
@@ -393,14 +395,15 @@ def recipe_page(app, con, args, form, err):
                            form.get(f"d_{k}", it["day"]), True, f"x_{k}" in form)
     for n in range(NEW_ROWS):
         k = f"new{n}"
-        rows += recipe_row(k, form.get(f"i_{k}", ""), form.get(f"g_{k}", ""), form.get(f"d_{k}", "prep"), False, False)
+        rows += ADD.format(recipe_row(k, form.get(f"i_{k}", ""), form.get(f"g_{k}", ""), form.get(f"d_{k}", "prep"), False, False))
     total = sum(i["grams_per_loaf"] or 0 for i in items)
     unset = sum(i["grams_per_loaf"] is None for i in items)
     missing = f", not counting {unset} without a weight" if unset else ""
+    boxes = f"""<form method="post" data-log="1">{rows}<div class="save"><button>Save recipe</button></div></form>"""
     return page("Recipes", at="/recipes/country", body=f"""<h1>Recipes: guide weight for one loaf</h1>{recipe_tabs(style)}{flag(err)}
 <p>The preparation sheet multiplies these by the loaves in each container. One {e(STYLE_NAME[style])} adds up to <strong>{P.show(round(total, 1))} g</strong>{missing}.</p>
 <p class="dim">Changes apply to every bake that is not past. Anything already weighed is kept and marked for you to check.</p>
-<form method="post" data-log="1">{rows}<div class="save"><button>Save recipe</button></div></form>""")
+{saved_form(app, boxes, items, form)}""")
 
 
 def recipe_post(app, con, args, form):

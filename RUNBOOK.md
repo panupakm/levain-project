@@ -73,6 +73,12 @@ It is the furthest day with something ticked. **Delivery** starts when the last 
 comes by itself once the Sunday after the bake and the last delivery date have passed; the app does not know whether an order
 was really handed over. **Change status** on the bake's page moves it ahead by hand, for example to Completed on the same day.
 
+## Changing saved data
+
+Saved orders, customers, plans, prices, step times, recipes, the shop address, loaf counts and bake records open read-only. Press **Edit** to
+change them, then save, or **Cancel** to leave them as they were. On the preparation and packing sheets each saved value locks by itself and its
+row gets an **Edit** button; boxes that are still empty stay open. New entries are open from the start.
+
 ## Deleting a bake
 
 Open the bake, then **Delete this bake…**. The page lists what goes with it; if it has orders, a box must be ticked to delete those too. To

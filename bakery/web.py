@@ -88,9 +88,10 @@ def problem(title, text):
 class App:
     def __init__(self, book, backups):
         self.book, self.backups = book, backups
+        self.edit = False  # this request asked to change saved data (?edit=1)
         self.lock = threading.Lock()  # one request at a time, so a restore never races a save
 
-    def handle(self, method, path, form):
+    def handle(self, method, path, form, edit=False):
         """Returns (status, html, redirect address)."""
         for pattern, get, post in ROUTES:
             m = pattern.fullmatch(path)
@@ -99,6 +100,7 @@ class App:
         else:
             return 404, problem("Page not found", ""), None
         with self.lock:
+            self.edit = edit
             self.backups.used()
             status, err, shown = 200, None, {}
             try:
@@ -189,7 +191,7 @@ def make_server(app, host, port):
                 except ValueError:
                     return self.reply(400, "The form could not be read as UTF-8 text.", "text/plain")
             try:
-                status, body, where = app.handle(method, path, form)
+                status, body, where = app.handle(method, path, form, "edit=1" in urlsplit(self.path).query.split("&"))
             except Exception:
                 traceback.print_exc()
                 status, where = 500, None

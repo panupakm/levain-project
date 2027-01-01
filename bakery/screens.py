@@ -1,6 +1,7 @@
 """HTML screens. GET handlers take (app, con, args, form, error) and return HTML;
 POST handlers take (app, con, args, form) and return the address to go to next."""
 import json
+import re
 from datetime import date, timedelta
 from html import escape
 from urllib.parse import quote
@@ -105,6 +106,30 @@ def style_tabs(base, style):
         for s, n in STYLE_NAME.items()) + "</div>"
 
 
+# ---- saved data is read-only until Edit is pressed ----
+
+ADD = "<!--add-->{}<!--/add-->"  # parts of a form that only make sense while editing
+
+
+def saved_form(app, html, saved, form):
+    """html: one <form>. With something saved in it, it opens read-only; Edit opens it for changes.
+
+    form: what was typed, after an error. Then it stays open, so nothing typed is lost."""
+    if not saved:
+        return html
+    if app.edit or form:
+        end = html.rindex("</button>") + len("</button>")
+        return html[:end] + ' <a class="button quiet" href="?">Cancel</a>' + html[end:]
+    bar = ' class="save"' if 'class="save"' in html else ""  # Edit sits where Save does
+    html = re.sub(r'<(p|div) class="save">.*?</\1>', "", html, flags=re.S)
+    html = re.sub(r"<!--add-->.*?<!--/add-->", "", html, flags=re.S)
+    html = re.sub(r"<button.*?</button>", "", html, flags=re.S)
+    html = re.sub(r'(<input(?![^>]*type="(?:hidden|radio|checkbox)")[^>]*?)(?: placeholder="[^"]*")?([^>]*? value="")', r'\1 placeholder="–"\2', html)
+    html = re.sub(r"<textarea([^>]*)>\n</textarea>", r'<textarea\1 placeholder="–"></textarea>', html)
+    body = html[html.index(">") + 1:html.rindex("</form>")]
+    return f'<div class="ro"><fieldset disabled>{body}</fieldset><p{bar}><a class="button" href="?edit=1">Edit</a></p></div>'
+
+
 # ---- cycles and plan ----
 
 def status_tag(con, c):
@@ -120,7 +145,7 @@ def status_bar(con, c):
     ahead = T.ORDER[T.ORDER.index(auto) + 1:]
     opts = f'<option value="">Automatic: {T.NAMES[auto]}</option>' + "".join(
         f'<option value="{k}"{" selected" if k == stage else ""}>{T.NAMES[k]}</option>' for k in ahead)
-    move = (f'<details class="noprint"{" open" if stage != auto else ""}><summary>{"Set by hand" if stage != auto else "Change status"}</summary>'
+    move = (f'<details class="noprint"><summary>{"Set by hand. Change it" if stage != auto else "Change status"}</summary>'
             f'<form method="post" action="/cycle/{c["id"]}/status"><div class="row"><label for="stage">Status</label><select id="stage" name="stage">{opts}</select>'
             '<button>Save status</button></div><p class="dim">The status follows what you tick on the preparation sheet '
             'and the packing and delivery sheet. Choose a later one here if you did not tick everything.</p></form></details>') if ahead else ""
@@ -178,6 +203,7 @@ def cycle_page(app, con, args, form, err):
                         f'<input type="number" min="1" max="8" name="n{n}" aria-label="Loaves in container {n}" placeholder="Loaves" value="{e(loaves)}"></div>')
         planner += (f'<div class="row"><label for="m">Friday mix starts</label><input id="m" type="time" name="mix_start" required '
                     f'value="{e(form.get("mix_start", c["mix_start"]))}"></div><p><button>Save and show preparation</button></p></form>')
+        planner = saved_form(app, planner, plan, form)
     total = sum(b["loaves"] for b in plan.values())
     over = "".join(flag(w) for w in O.warnings(con, c)) if not past else ""
     sale = sum(O.ordered(con, cid).values())
@@ -278,7 +304,7 @@ def durations_page(app, con, args, form, err):
 <p>With four batches from 18:00, the last dough is in the fridge at <strong>{S.clock(end)}</strong>.</p>
 {flag("This finishes after 02:30.") if end > S.LATEST else ""}
 <p class="dim">Clear Estimate once you have timed a step. Placeholders were not in the requirements.</p>
-<form method="post">{rows}<h2>Bake day</h2>{oven}<div class="save"><button>Save and recalculate</button></div></form>""")
+{saved_form(app, f'<form method="post">{rows}<h2>Bake day</h2>{oven}<div class="save"><button>Save and recalculate</button></div></form>', True, form)}""")
 
 
 def durations_post(app, con, args, form):
@@ -370,6 +396,9 @@ def record_page(app, con, args, form, err):
             else:
                 editable = True
                 body += field_row(f, style, form.get(f, val), form.get("o_" + f, val))
+    sheet = f"""<form method="post" data-log>{fill if editable else ''}{body}{'<div class="save"><button>Save</button></div>' if editable else ''}</form>"""
+    # A past bake already shows its values as text with Correct; its blanks can still be filled in.
+    sheet = saved_form(app, sheet, editable and not past and any(x is not None for x in st["current"].values()), form)
     notes = "".join(
         f'<p class="text"><strong>{e(R.label(n["field"], style))}</strong>: '
         f'{e(R.show(n["field"], R.typed(n["field"], n["old_value"])) or "blank")} → {e(R.show(n["field"], R.typed(n["field"], n["new_value"])))}. '
@@ -379,7 +408,7 @@ def record_page(app, con, args, form, err):
     return page(name, f"""<h1>{e(name)}</h1>
 <p class="dim">{plan}. Step times are when each step was finished.</p>
 {flag(err)}{status}{recon}{'<p class="dim">Past bake: recorded values can only be corrected with a note.</p>' if past else ''}
-<form method="post" data-log>{fill if editable else ''}{body}{'<div class="save"><button>Save</button></div>' if editable else ''}</form>
+{sheet}
 {'<h2>Change history</h2>' + notes if notes else ''}<p><a href="/history/{style}">Compare the last three bakes</a></p>""", crumbs_for(c, name))
 
 

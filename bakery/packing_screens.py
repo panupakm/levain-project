@@ -4,7 +4,7 @@ from datetime import datetime
 from . import orders as O, packing as K
 from .db import STYLE_NAME
 from .order_screens import GROUPS, area, field, get_customer, pay
-from .screens import NotFound, crumbs_for, e, flag, get_cycle, page
+from .screens import NotFound, crumbs_for, e, flag, get_cycle, page, saved_form
 
 TITLES = {"pickup": "Pick up at home", "dropoff": "Delivery at location", "bike": "Bike delivery", "carrier": "Carriers"}
 SHEET = "Packing and delivery"
@@ -139,9 +139,10 @@ def shop_page(app, con, args, form, err):
     was = K.shop(con)
     v = lambda k: form.get(k, (was[k] if was else "") or "")
     crumbs = crumbs_for(get_cycle(con, args[0]), SHEET, "delivery", "Shop address") if args[0] else [("Orders", "/orders"), ("Shop address", None)]
+    boxes = f"""<form method="post" data-log>{field("name", "Shop name", v("name"))}{field("phone", "Phone number", v("phone"), "tel")}{area("address", "Shop address", v("address"))}
+<p class="save"><button>Save shop address</button></p></form>"""
     return page("Shop address", f"""<h1>Shop address</h1>{flag(err)}<p class="dim">Printed as the sender on address labels. You can also print labels without it.</p>
-<form method="post" data-log>{field("name", "Shop name", v("name"))}{field("phone", "Phone number", v("phone"), "tel")}{area("address", "Shop address", v("address"))}
-<p class="save"><button>Save shop address</button></p></form>""", crumbs)
+{saved_form(app, boxes, was, form)}""", crumbs)
 
 
 def shop_post(app, con, args, form):

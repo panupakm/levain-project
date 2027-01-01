@@ -173,12 +173,16 @@ function total(changed) {
     const k = parseInt(q.value, 10) || 0;
     loaves += k; goods += k * q.dataset.price;
   }
-  const now = loaves ? String(rule.base + rule.extra * Math.max(0, loaves - rule.covers)) : "";
+  const bike = box.dataset.bikes.split(" ").includes(how);  // the fare is entered later
+  const now = loaves && !bike ? String(rule.base + rule.extra * Math.max(0, loaves - rule.covers)) : "";
   if (how && how !== "pickup" && (box.value === "" || (changed && box.value === usual))) box.value = now;
   usual = now;
   const n = x => x.toLocaleString("en-US"), fee = how && how !== "pickup" ? Number(box.value) : 0;
-  document.getElementById("usual").textContent = loaves ? `Usual fee for ${loaves} ${loaves === 1 ? "loaf" : "loaves"}: ${n(Number(now))} THB.` : "";
-  out.textContent = goods ? `Loaves ${n(goods)} + delivery ${n(fee)} = ${n(goods + fee)} THB` : "";
+  document.getElementById("usual").textContent = bike ? "" : loaves ? `Usual fee for ${loaves} ${loaves === 1 ? "loaf" : "loaves"}: ${n(Number(now))} THB.` : "";
+  document.getElementById("feehelp").textContent = bike ? "Leave it empty for now and enter it when you know the bike fare. The order shows Fee pending until then."
+    : "Change it here for this order only. Leave it empty to use the usual fee.";
+  out.textContent = !goods ? "" : bike && box.value === "" ? `Loaves ${n(goods)} + delivery pending = ${n(goods)} THB + bike fee`
+    : `Loaves ${n(goods)} + delivery ${n(fee)} = ${n(goods + fee)} THB`;
 }
 document.addEventListener("change", e => { if (e.target.name === "delivery_type") { delivery(); total(true); } });
 document.addEventListener("input", e => { if ("price" in e.target.dataset) total(true); });

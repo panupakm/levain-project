@@ -75,3 +75,6 @@ fieldset{border:0;margin:18px 0;padding:0}legend{font-weight:600;padding:0;margi
 @media screen and (max-width:600px){.orders thead{display:none}.orders tr{display:block;padding:8px 0;border-bottom:1px solid var(--line)}.orders td{display:block;border:0;padding:2px 0}.orders td:empty{display:none}}
 .orders{table-layout:fixed}@media print{.orders th{font-size:12px}.orders tr{break-inside:avoid}}
 .qty small{display:block;color:var(--dim)}#sum{font-weight:600}.orders .pay{font-variant-numeric:tabular-nums}
+.stage{border:1px solid var(--line);border-radius:6px;padding:4px 10px;font-size:15px;font-weight:600;white-space:nowrap}.stage.not_started,.stage.completed{color:var(--dim)}.stage.preparation,.stage.dough,.stage.baking,.stage.delivery{background:var(--go);border-color:var(--go);color:var(--bg)}
+.stages{list-style:none;margin:12px 0;padding:0;display:grid;grid-template-columns:repeat(6,1fr);gap:6px}.stages li{border-top:4px solid var(--line);padding-top:6px;font-size:15px;color:var(--dim)}.stages .past{border-color:var(--go)}.stages [aria-current]{border-color:var(--go);color:var(--ink);font-weight:700}
+@media screen and (max-width:600px){.stages{grid-template-columns:repeat(3,1fr)}}summary{cursor:pointer;padding:12px 0;color:var(--go)}

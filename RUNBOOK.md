@@ -62,6 +62,13 @@ If a page has typed text, it shows a Refresh button instead of reloading. Change
    can be corrected with a note from the cycle page.
 6. An earlier bake can be entered afterwards: add its cycle, enter the plan once, then open each container.
 
+## Status of a bake cycle
+
+Shown on **Cycles**, **Orders** and the cycle's own page: Not started, Preparation, Dough mixing, Baking, Delivery, Completed.
+It is the furthest day with something ticked. **Delivery** starts when the last load is ticked out of the oven. **Completed**
+comes by itself once the Sunday after the bake and the last delivery date have passed; the app does not know whether an order
+was really handed over. **Change status** on the cycle page moves it ahead by hand, for example to Completed on the same day.
+
 ## Orders and customers
 
 1. **Orders > Add order**: pick the customer or add a new one, then enter where the order came from (LINE, FB Messenger, direct),
@@ -78,11 +85,12 @@ If a page has typed text, it shows a Refresh button instead of reloading. Change
    Search on **Customers**, **Add order** and **Combine** finds people by name, phone, LINE name or Facebook name.
 7. The bake's **Orders** page lists orders by delivery type and can be printed.
 8. **Orders > Prices and fees** holds the price of one loaf and the delivery fee rule, in whole THB: 1 to 2 loaves 50, each
-   further loaf +15, counted over all loaf types. Pick up is free; every other delivery type uses the rule. A fee can be changed on
+   further loaf +15, counted over all loaf types. Pick up is free. Bike orders show **Fee pending** until the fare
+   is entered on the order, and the bake total leaves it out. Every other delivery type uses the rule. A fee can be changed on
    one order. Saved orders keep their prices and fee when the list changes; a loaf type added to an old order later gets the
    current price.
 9. Upgrading to 2.9.0: orders without a fee get the rule's fee, fees already saved are kept, and the old fee per delivery type
-   is dropped.
+   is dropped. Upgrading to 2.10.0 keeps every saved fee, including on bike orders; clear the box to make one pending.
 
 ## Upgrading to 2.6.0
 

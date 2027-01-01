@@ -343,7 +343,9 @@ def fee_rule(con):
 
 
 def usual_fee(con, how, loaves):
-    """THB for this many loaves. Pick up is free; every other delivery type uses the same rule."""
+    """THB for this many loaves. Pick up is free; a bike fare is entered later (None); the rest use the rule."""
+    if how in BIKES:
+        return None
     r = fee_rule(con)
     return 0 if how == "pickup" else r["base"] + r["extra"] * max(0, loaves - r["covers"])
 
@@ -362,9 +364,9 @@ def save_prices(con, form):
 
 
 def money(con, o):
-    """(loaves, delivery fee, total) in THB."""
+    """(loaves, delivery fee, total) in THB. The fee is None while a bike fare is pending; the total then leaves it out."""
     goods = con.execute("SELECT COALESCE(SUM(qty * price), 0) FROM order_line WHERE order_id=?", (o["id"],)).fetchone()[0]
-    return goods, o["delivery_fee"], goods + o["delivery_fee"]
+    return goods, o["delivery_fee"], goods + (o["delivery_fee"] or 0)
 
 
 def loaves_text(items):

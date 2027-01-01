@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from html import escape
 from urllib.parse import quote
 
-from . import __version__, db, orders as O, records as R, schedule as S
+from . import __version__, db, orders as O, records as R, schedule as S, status as T
 from .backup import KEEP
 from .db import BookError, STYLE_NAME
 
@@ -72,13 +72,39 @@ def style_tabs(base, style):
 
 # ---- cycles and plan ----
 
+def status_tag(con, c):
+    stage = T.now(con, c)[0]
+    return f'<span class="stage {stage}">{T.NAMES[stage]}</span>'
+
+
+def status_bar(con, c):
+    """The six stages with the current one marked, and a way to move ahead by hand."""
+    stage, auto = T.now(con, c)
+    at = T.ORDER.index(stage)
+    steps = "".join(f'<li{" aria-current=step" if i == at else " class=past" if i < at else ""}>{n}</li>' for i, n in enumerate(T.NAMES.values()))
+    ahead = T.ORDER[T.ORDER.index(auto) + 1:]
+    opts = f'<option value="">Automatic: {T.NAMES[auto]}</option>' + "".join(
+        f'<option value="{k}"{" selected" if k == stage else ""}>{T.NAMES[k]}</option>' for k in ahead)
+    move = (f'<details class="noprint"{" open" if stage != auto else ""}><summary>{"Set by hand" if stage != auto else "Change status"}</summary>'
+            f'<form method="post" action="/cycle/{c["id"]}/status"><div class="row"><label for="stage">Status</label><select id="stage" name="stage">{opts}</select>'
+            '<button>Save status</button></div><p class="dim">The status follows what you tick on the preparation sheet. '
+            'Choose a later one here if you did not tick everything.</p></form></details>') if ahead else ""
+    return f'<ol class="stages" aria-label="Status">{steps}</ol>{move}'
+
+
+def status_post(app, con, args, form):
+    c = get_cycle(con, args[0])
+    T.set_by_hand(con, c, form.get("stage", ""))
+    return f"/cycle/{c['id']}"
+
+
 def home(app, con, args, form, err):
     rows = ""
     for c in con.execute("SELECT * FROM bake_cycle ORDER BY bake_date DESC").fetchall():
         loaves = sum(b["loaves"] for b in R.batches(con, c["id"]))
         checked = con.execute("SELECT COUNT(*) FROM quality_check WHERE bake_cycle_id=?", (c["id"],)).fetchone()[0]
         rows += (f'<div class="row"><a href="/cycle/{c["id"]}">{e(dates(c))}</a>'
-                 f'<span class="dim">{f"{loaves} loaves" if loaves else "No plan yet"}{f", {checked} checked" if checked else ""}</span></div>')
+                 f'<span class="dim">{f"{loaves} loaves" if loaves else "No plan yet"}{f", {checked} checked" if checked else ""}</span>{status_tag(con, c)}</div>')
     return page("Cycles", f"""<h1>Bake cycles</h1>{flag(err)}{rows or '<p>No cycles yet. Add the Saturday you bake.</p>'}
 <h2>Add a cycle</h2><form method="post"><div class="row"><label for="d">Bake Saturday</label>
 <input id="d" type="date" name="bake_date" required value="{e(form.get('bake_date', R.suggest_date()))}"><button>Add cycle</button></div></form>
@@ -128,7 +154,7 @@ def cycle_page(app, con, args, form, err):
     plan_part = (f'<h2>Plan: {total} loaves</h2><p class="dim">Enter the style and loaves for each container, in mixing order. '
                  f"One style per container, up to 8 loaves. Orders add their loaves here by themselves until Thursday 18:00.</p>{over}{planner}")
     return page(dates(c), f"""<h1>{e(dates(c))}</h1>{flag(err)}
-{links}{log_part + plan_part if plan else plan_part + log_part}""", [("Cycles", "/"), (dates(c), None)])
+{status_bar(con, c)}{links}{log_part + plan_part if plan else plan_part + log_part}""", [("Cycles", "/"), (dates(c), None)])
 
 
 def cycle_post(app, con, args, form):

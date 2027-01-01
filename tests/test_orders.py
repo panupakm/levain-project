@@ -229,12 +229,26 @@ class Money(unittest.TestCase):
             self.assertEqual(O.usual_fee(self.con, "flash", loaves), fee)
         for how in O.DELIVERY:  # counted over all loaf types together
             oid = self.save(country=2, cheese=1, delivery_type=how, address="x")
-            self.assertEqual(self.money(oid)[1], 0 if how == "pickup" else 65, how)
+            self.assertEqual(self.money(oid)[1], 0 if how == "pickup" else None if how in O.BIKES else 65, how)
         for key in ("base", "covers", "extra"):
             with self.assertRaises(db.BookError):
                 O.save_prices(self.con, {**self.PRICES, key: ""})
         with self.assertRaises(db.BookError):
             O.save_prices(self.con, {**self.PRICES, "covers": "0"})
+
+    def test_bike_fee_is_pending_until_entered(self):
+        bike = {"delivery_type": "grab", "address": "x"}
+        oid = self.save(country=3, **bike)
+        self.assertEqual(self.money(oid), (690, None, 690))
+        self.save(country=3, delivery_fee="120", oid=oid, **bike)
+        self.assertEqual(self.money(oid), (690, 120, 810))
+        self.save(country=3, delivery_fee="", oid=oid, **bike)
+        self.assertIsNone(self.money(oid)[1])
+        with at("2027-02-01T10:00:00"):  # the fare can still be entered after the bake
+            self.save(country=3, delivery_fee="90", oid=oid, **bike)
+        self.assertEqual(self.money(oid), (690, 90, 780))
+        self.save(country=3, delivery_type="flash", address="x", oid=oid)
+        self.assertEqual(self.money(oid)[1], 65)
 
     def test_new_prices_leave_saved_orders_alone(self):
         oid = self.save(country=2)
@@ -294,6 +308,25 @@ class Upgrade(unittest.TestCase):
             self.assertIn('REFERENCES "order"', con.execute("SELECT sql FROM sqlite_master WHERE name='order_line'").fetchone()[0])
             con.close()
 
+    def test_version_9_orders_are_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "data" / "bakery.db"
+            with patch("bakery.db.VERSION", 9):
+                db.init(path)
+            con = db.connect(path)
+            con.execute("INSERT INTO bake_cycle VALUES (1,'2027-01-16','18:00','x')")
+            con.execute("INSERT INTO customer VALUES (1,'Ann',NULL,NULL,'x')")
+            con.execute("INSERT INTO \"order\" VALUES (1,1,1,'line','2027-01-16','grab','home','T','n','confirmed','t','c','u',65)")
+            con.execute("INSERT INTO order_line VALUES (1,'cheese',3,300)")
+            con.commit()
+            before = tuple(con.execute('SELECT * FROM "order"').fetchone())
+            db.init(path)
+            self.assertEqual(tuple(con.execute('SELECT * FROM "order"').fetchone()), before)
+            con.execute('UPDATE "order" SET delivery_fee=NULL')
+            with self.assertRaises(sqlite3.IntegrityError):
+                con.execute("UPDATE \"order\" SET delivery_type='flash'")
+            con.close()
+
     def test_version_6_book_keeps_its_plan(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "data" / "bakery.db"
@@ -326,6 +359,10 @@ class Screens(WebBase):
         _, html = self.req("/orders/1", {**order, "delivery_type": "lineman", "tracking": "LM-1"})
         self.assertIn("Bike delivery (1)", html)
         self.assertIn("Bike: LINE MAN, LM-1", html)
+        self.assertIn("Fee pending", html)
+        self.assertIn("1 bike order has no delivery fee yet", html)
+        self.assertIn('name="delivery_fee"', self.req("/orders/1")[1])
+        self.assertNotIn('value="None"', self.req("/orders/1")[1])
         _, html = self.req("/orders/1", {**order, "delivery_fee": "60"})
         self.assertIn("Delivery 60<br><strong>1,210 THB</strong>", html)
         self.assertIn("loaves 1,150 + delivery 60 = <strong>1,210 THB</strong>", html)

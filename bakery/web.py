@@ -18,6 +18,7 @@ CYCLE, STYLE = r"/cycle/(\d{1,9})", r"([a-z]+)"
 ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (r"/", V.home, V.home_post),
     (CYCLE, V.cycle_page, V.cycle_post),
+    (CYCLE + "/status", V.cycle_page, V.status_post),
     (CYCLE + "/orders", Z.bake_orders_page, None),
     (r"/orders", Z.orders_page, None),
     (r"/prices", Z.prices_page, Z.prices_post),

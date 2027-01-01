@@ -20,4 +20,4 @@ The `data/` folder is never committed, so back it up using the app's Backup page
 - `docs/requirements-v4.md`: requirements
 - `verdicts/`: one file per release, never edited
 
-Orders and customers were added in 2.7.0. Prices and delivery fees were added in 2.8.0, bike delivery and the fee rule by number of loaves in 2.9.0. Not built yet: R3, R5, R7, zones and who has paid. Schedule times marked `~` are placeholders until `recipes/process-v1-thu-sat.md` is supplied.
+Orders and customers were added in 2.7.0. Prices and delivery fees were added in 2.8.0, bike delivery and the fee rule by number of loaves in 2.9.0. Bike fees entered later and a status for each bake cycle were added in 2.10.0. Not built yet: R3, R5, R7, zones and who has paid. Schedule times marked `~` are placeholders until `recipes/process-v1-thu-sat.md` is supplied.

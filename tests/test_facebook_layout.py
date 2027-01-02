@@ -45,7 +45,8 @@ class FacebookLayout(test_facebook.Facebook):
                 small = self.page.evaluate("""() => [...document.querySelectorAll("main button, main a.button, main summary, main .tickrow, main .chats a, main .steplist a")]
                     .filter(x => x.offsetParent && x.getBoundingClientRect().height < 47.5).map(x => x.textContent + x.getBoundingClientRect().height)""")
                 self.assertEqual(small, [])
-            if SHOTS:
+            if SHOTS:  # as tall as the page, so that the menu covers nothing
+                self.page.set_viewport_size({"width": w, "height": max(h, self.page.evaluate("document.documentElement.scrollHeight"))})
                 self.page.screenshot(path=f"{SHOTS}/{name}-{w}{'x2' if text == 2 else ''}.png", full_page=True)
         self.page.set_viewport_size({"width": 390, "height": 844})
         self.page.evaluate("document.documentElement.style.fontSize = ''")

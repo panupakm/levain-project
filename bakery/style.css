@@ -236,3 +236,14 @@ button:disabled{opacity:.6}
 [data-shown][hidden],form[data-move][hidden],.live [hidden],.reply [hidden]{display:none!important}
 .live #live{flex:1 1 180px}.reply .acts{margin-bottom:0}
 body:has(#reply),body:has(#reply) .talk{overflow-anchor:none}
+
+/* The lock, and More > Phone */
+.pin{display:block;width:100%;max-width:260px;font-size:1.5rem;letter-spacing:.3em;margin:6px 0 4px;min-height:56px}
+.field:has(.pin){margin:18px 0}.field:has(.pin) label{font-weight:700}.field:has(.pin) small{display:block;color:var(--dim);font-size:16px}
+.lockbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;border-bottom:1px solid var(--line);padding:8px 0;margin:8px 0 12px}.lockbar p{margin:0;flex:1 1 200px}
+.addr{overflow-wrap:anywhere;font-weight:700}.show{display:flex;gap:10px;align-items:center;min-height:48px}
+.gate{max-width:520px}.gate [hidden]{display:none!important}.gate h1:focus{outline:none}
+body.bare{--nav:0px;padding-left:0}
+#gate{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;border-radius:0;background:var(--bg);color:var(--ink);overflow:auto;padding:0 max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left))}
+#gate:not([open]){display:none}#gate::backdrop{background:var(--bg)}#gate .gate{margin:auto;max-width:728px}#gate .gate>*{max-width:520px}
+body.shut>:not(#gate),body.unsure>*{display:none!important}

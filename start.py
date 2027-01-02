@@ -64,6 +64,7 @@ def main():
     try:
         while True:
             seen = mark(dev)
+            # The window stays the app's own keyboard and screen, so Return in it still asks the app for a sign-in link.
             child = subprocess.Popen([sys.executable, str(HERE / "app.py"), *args], env=env,
                                      start_new_session=True)  # so Ctrl+C reaches it once, through us
             told = False
@@ -77,6 +78,7 @@ def main():
             print("\nFile saved. Reloading." if dev else "\nUpdate found. Restarting the app.", flush=True)
             if child.poll() is None:
                 child.terminate()
+                env["LEVAIN_RESTARTED"] = "1"  # the browser is signed in already, so it is not opened again
             child.wait()  # the app writes its backup before it exits
     except KeyboardInterrupt:
         for name in ("SIGINT", "SIGTERM", "SIGHUP"):

@@ -231,9 +231,6 @@ class Messenger(test_facebook.Facebook):
         html = self.req("/orders/1")[1]
         self.assertIn("Messages about this order", html)
         self.assertIn("&lt;b&gt;leave at the gate", html)
-        self.fb.set(lan=False)
-        self.assertNotIn("Messages about this order", self.app.handle("GET", "/orders/1", {})[1])  # as on a phone
-        self.fb.set(lan=True)
         self.post(self.url() + "/delete", upto=self.chat()["msgs"][-1]["id"])
         self.assertIn("The messages were deleted from this app. The order stays.", self.req("/orders/1")[1])
 
@@ -411,25 +408,23 @@ class Messenger(test_facebook.Facebook):
         self.send()
         self.assertEqual(self.face.sent, [])
 
-    def test_ac11_11_only_this_computer_sends(self):
+    def test_ac11_11_who_may_send(self):
         self.connect()
         path, form = self.url() + "/send", {"text": "hi", "token": "t"}
-        self.assertEqual(self.raw(path, form)[0], 403)  # no Origin
-        self.assertEqual(self.raw(path, form, Origin="https://example.com")[0], 403)
-        self.assertEqual(self.raw(path, form, Origin="http://192.168.1.9", Host="192.168.1.9")[0], 403)
-        self.assertEqual(self.raw(path, form, Origin=self.base, **{"X-Forwarded-For": "1.2.3.4"})[0], 403)
+        for code, headers in ((403, {"Origin": None}), (403, {"Origin": "https://example.com"}), (403, {"Origin": "http://192.168.1.9", "Host": "192.168.1.9"}),
+                              (403, {"X-Forwarded-For": "1.2.3.4"}), (401, {"Cookie": None}), (401, {"Cookie": f"{self.app.access.cookie}=guess"})):
+            self.assertEqual(self.raw(path, form, **headers)[0], code, headers)
         self.app.anywhere = True
-        self.assertEqual(self.raw(path, form, Origin=self.base)[0], 403)
+        self.assertEqual(self.raw(path, form)[0], 403)
         self.assertNotIn('id="send"', self.req(self.url())[1])
         self.app.anywhere = False
-        with patch("bakery.web.on_this_computer", lambda *_: False):
-            self.assertEqual(self.raw(path, form, Origin=self.base)[0], 403)
-            html = self.req(self.url())[1]
-            self.assertIn("To send from Levain, use the computer running it.", html)
-            self.assertIn('id="copyreply"', html)
-            self.assertNotIn('id="send"', html)
-            self.assertEqual(self.req("/chats")[0], 200)
         self.assertEqual(self.face.sent, [])
+        self.assertEqual(self.on_phone(path, form, Origin=None)[0], 403)
+        self.assertEqual(self.on_phone(path, form, Cookie="x=1")[0], 401)
+        self.assertEqual(self.face.sent, [])
+        self.assertIn('id="send"', self.on_phone(self.url())[1])
+        self.assertEqual(self.on_phone(path, form)[0], 200)
+        self.assertEqual(len(self.face.sent), 1)
 
     def test_ac11_12_text_stays_out_of_the_book_and_goes_with_the_chat(self):
         self.connect()

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from bakery import db, facebook as F, facebook_screens as B, orders as O
 from bakery.backup import Backups
-from bakery.web import App, on_this_computer
+from bakery.web import App
 from tests.fake_facebook import KEY, PAGE, Fake
 from tests.test_slice_a import Web as WebBase
 
@@ -498,45 +498,42 @@ class Facebook(WebBase):
                 self.assertEqual(p.stat().st_mode & 0o77, 0, p.name)
             self.assertEqual(self.fb.dir.stat().st_mode & 0o77, 0)
 
-    def lan(self, path, form=None, host="192.168.1.5"):
-        return self.req(path, form, Host=host)
-
     def test_ac10_8_phones(self):
+        """An unlocked phone reads chats; the old switch is gone and a saved "off" no longer counts."""
         self.connect()
-        self.assertIn(SECRET, self.lan(self.url())[1])
-        self.assertIn("open this chat on the computer", self.lan(self.url())[1])
-        self.post("/facebook", do="lan")
-        for path in ("/chats", self.url(), self.url() + "/delete"):
-            html = self.lan(path)[1]
-            self.assertIn("turned off on phones", html)
-            self.assertNotIn(SECRET, html)
-            self.assertNotIn("Mali", html)
-        self.assertNotIn("new chat", self.lan("/")[1])
-        self.assertEqual(self.lan(self.url(), {"do": "done"})[0], 403)
-        self.assertEqual(self.lan("/orders")[0], 200)
-        self.assertIn(SECRET, self.req(self.url())[1])
+        self.fb.set(lan=False)
+        for path in ("/chats", self.url()):
+            self.assertIn(SECRET, self.on_phone(path)[1])
+        self.assertIn("open this chat on the computer", self.on_phone(self.url())[1])
+        for ask in (self.req, self.on_phone):
+            self.assertEqual(ask("/facebook", {"do": "lan", "lan": "1"})[0], 403)
+            self.assertNotIn('name="lan"', ask("/facebook")[1])
+        self.assertFalse(self.fb.state["lan"])
+        self.assertEqual(self.on_phone(self.url(), {"do": "done"})[0], 200)
+        self.assertIn("To change this, use the computer running Levain.", self.on_phone("/facebook")[1])
+        self.assertNotIn("/facebook/disconnect", self.on_phone("/facebook")[1])
 
     def test_protected_actions_need_this_computer(self):
         self.connect()
         last = self.fb.chats[F.slug("c1")]["msgs"][-1]["id"]
-        for headers in ({"Host": "192.168.1.5"}, {"Host": "100.64.0.9:8020"}, {"X-Forwarded-For": "127.0.0.1"}):
-            for path, form in (("/facebook/key", {"key": KEY}), ("/facebook/setup/3", {"do": "yes"}), ("/facebook/setup/4", {"do": "start"}), ("/facebook/setup/5", {"do": "finish"}),
-                               ("/facebook/disconnect", {"chats": "delete"}), ("/facebook/stop", {}), ("/facebook", {"do": "lan"}), (self.url() + "/delete", {"upto": last})):
-                self.assertEqual(self.req(path, form, **headers)[0], 403, (path, headers))
-        self.assertTrue(self.fb.key() and self.fb.chats and self.fb.state["lan"])
-        for client, host, ok in (("127.0.0.1", "localhost:8020", True), ("127.0.0.1", "127.0.0.1", True), ("::1", "[::1]:8020", True), ("192.168.1.9", "localhost", False),
-                                 ("127.0.0.1", "192.168.1.5", False), ("127.0.0.1", "example.com", False), ("127.0.0.1", "", False)):
-            self.assertEqual(on_this_computer(client, host), ok, (client, host))
+        for path, form in (("/facebook/key", {"key": KEY}), ("/facebook/setup/3", {"do": "yes"}), ("/facebook/setup/4", {"do": "start"}), ("/facebook/setup/5", {"do": "finish"}),
+                           ("/facebook/disconnect", {"chats": "delete"}), ("/facebook/stop", {}), (self.url() + "/delete", {"upto": last}),
+                           ("/phone/pin", {"p1": "135790", "p2": "135790"}), ("/phone/setup/1", {"do": "next"}), ("/phone", {"do": "seen"})):
+            self.assertEqual(self.on_phone(path, form)[0], 403, path)
+            self.assertEqual(self.req(path, form, Cookie=None)[0], 401, path)
+            self.assertEqual(self.req(path, form, **{"X-Forwarded-For": "127.0.0.1"})[0], 403, path)
+        self.assertTrue(self.fb.key() and self.fb.chats)
+        self.assertIsNone(self.app.access.try_pin("135790")[0])
 
     def test_setup_steps_3_to_5_show_nothing_on_a_phone(self):
         self.to_step_3()
-        self.assertNotIn('id="key"', self.lan("/facebook/setup/3")[1])
+        self.assertNotIn('id="key"', self.on_phone("/facebook/setup/3")[1])
         self.face.say("c1", "Mali Example", SECRET, self.t())
         self.key()
-        self.assertNotIn(PAGE["name"], self.lan("/facebook/setup/3")[1])
+        self.assertNotIn(PAGE["name"], self.on_phone("/facebook/setup/3")[1])
         self.post("/facebook/setup/3", do="yes")
         self.fb.tick()
-        self.assertNotIn("Mali", self.lan("/facebook/setup/4")[1])
+        self.assertNotIn("Mali", self.on_phone("/facebook/setup/4")[1])
 
     # ---- deleting ----
 
@@ -751,17 +748,16 @@ class Facebook(WebBase):
         ok = {**here, "Origin": "http://100.64.0.9:8020"}
         delete = (self.url() + "/delete", {"upto": self.fb.chats[F.slug("c1")]["msgs"][-1]["id"]})
         self.assertEqual(self.req(*delete, **ok)[0], 403)
-        self.post("/facebook", do="lan")  # a saved "off" from before
+        self.fb.set(lan=False)  # a saved "off" from before
         self.app.anywhere = True
         self.assertEqual(self.req("/facebook", {"do": "lan", "lan": "1"}, **ok)[0], 403)
         self.assertFalse(self.fb.state["lan"])
         self.assertIn(SECRET, self.req("/chats", **here)[1])
         self.assertNotIn('name="lan"', self.req("/facebook", **here)[1])
-        self.app.anywhere = False
-        self.assertIn("turned off on phones", self.req("/chats", **here)[1])
-        self.app.anywhere = True
+        self.assertNotIn("/phone", self.req("/more", **here)[1])
+        self.assertEqual(self.req("/phone", **here)[0], 403)
         for path, form in (delete, ("/facebook/key", {"key": KEY}), ("/facebook/disconnect", {"chats": "keep"})):
-            for headers in (here, {**here, "Origin": "http://evil.example"}, {"Host": "levain.example", "Origin": "http://levain.example"}):
+            for headers in ({**here, "Origin": None}, {**here, "Origin": "http://evil.example"}, {"Host": "levain.example", "Origin": "http://levain.example"}):
                 self.assertEqual(self.req(path, form, **headers)[0], 403, (path, headers))
         self.assertTrue(self.fb.chats and self.fb.key())
         for path in ("/facebook", "/facebook/setup/3", "/facebook/disconnect", "/chats", self.url(), self.url() + "/delete", "/facebook/setup/5"):

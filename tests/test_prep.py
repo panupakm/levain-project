@@ -488,7 +488,7 @@ class Screens(WebBase):
         for p in photos:
             out += f'--{mark}\r\nContent-Disposition: form-data; name="photo"; filename="a.jpg"\r\nContent-Type: image/jpeg\r\n\r\n'.encode() + p + b"\r\n"
         r = urllib.request.Request(f"http://127.0.0.1:{self.srv.server_port}{path}", out + f"--{mark}--\r\n".encode(),
-                                   {"Content-Type": f"multipart/form-data; boundary={mark}"})
+                                   self.signed({"Content-Type": f"multipart/form-data; boundary={mark}"}))
         try:
             with urllib.request.urlopen(r) as f:
                 return f.status, f.read().decode()
@@ -532,7 +532,7 @@ class Screens(WebBase):
         self.assertIn('</th><td class="num">4</td>', html)
         self.assertIn("โพรงใหญ่ &lt;b&gt;", html)
         names = re.findall(r'src="/photo/([^"]+)"', html)
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.server_port}/photo/{names[0]}") as f:
+        with urllib.request.urlopen(urllib.request.Request(f"{self.base}/photo/{names[0]}", headers=self.signed())) as f:
             self.assertEqual((f.read(), f.headers["Content-Type"]), (jpg, "image/jpeg"))
         self.upload(url, {"container": "1", "crust": "5"})
         self.assertIn("4.5", self.req("/cycle/1/record/b1")[1])  # average of the two loaves

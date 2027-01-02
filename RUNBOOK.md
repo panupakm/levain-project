@@ -5,10 +5,23 @@ Needs Python 3.9 or newer. Nothing else to install, no internet.
 ## Start and stop
 
 1. Unzip, open a terminal in the folder, run `python app.py` (on some machines `python3 app.py`).
-2. Open http://localhost:8020.
-3. For the phone: start with `python app.py --lan` and open the address it prints. There is no login, so anyone
-   on the same Wi-Fi can open it while it runs this way.
-4. Stop with Ctrl+C. Stopping writes that day's backup.
+   Use a Terminal window: only there can the app show a sign-in link.
+2. It opens in your usual browser, already signed in, at http://[::1]:8020. Old bookmarks to localhost go there by themselves.
+   For another browser, press Return in that window and open the link it shows. A link works once, for 10 minutes.
+3. Stop with Ctrl+C. Stopping writes that day's backup.
+
+## The lock, and your phone
+
+1. Every page needs a signed-in browser, also on this computer. The browser stays signed in after a restart.
+2. The app never listens on the Wi-Fi. `--lan` does nothing any more, except on a private server.
+3. A phone opens it only through Tailscale Serve, at one HTTPS address, and needs the PIN to see anything. Start with
+   `--private-address https://NAME:8443`; Serve must point to port 8420 on this computer (`--private-port` changes it), **never to 8020**.
+   Then follow **More > Phone > Set up my phone**.
+4. The PIN is set only on the computer. A phone stays unlocked for up to 12 hours. Lock, a new PIN or a restart locks it sooner.
+   After 5 wrong tries, unlocking stops for 15 minutes, then for an hour after each 5 more. A new PIN on the computer ends the wait.
+5. `data/access/` holds scrambled forms (hashes) of the PIN and the sign-ins, never the PIN itself. Keep it out of backups and never share it. If it is deleted, sign
+   in again from the window and set a new PIN. Whoever can change the files of the app or `data/` gets round the lock.
+6. Older versions open the same book, but without any lock.
 
 The book is `data/bakery.db`. **This is a new, separate book.** The app refuses to open an rc.5 book and does not
 change it. Do not copy the rc.5 file here.
@@ -125,15 +138,15 @@ It is optional, and nothing is contacted until you set it up.
    by themselves 90 days after you marked them done. To do chats never are. Customers, orders and Facebook itself do not change.
 5. **Where it is kept.** The key and the messages are in `data/facebook/`, outside the book and its copies. Never share that folder. On a new
    computer, connect again and choose the chats to bring in.
-6. **Phones on the Wi-Fi** can read the chats unless you turn that off under More > Facebook Page. Connecting, disconnecting and
+6. **Your phone**, once unlocked with the PIN, can read the chats and send replies. Connecting, disconnecting and
    deleting work only on the computer running the app.
 7. Use one copy of the app with Facebook. Two connected copies each keep their own chats and Done marks.
 8. **Private server only:** `app.py --manage-from-any-device` lets any device that can open the app connect, disconnect and delete.
-   The app has no login, so the network's own access rules are the only lock. Never use it with `--lan` at home. `start.py` does not set it.
+   The app has no login, so the network's own access rules are the only lock. It turns the lock off, so never use it at home. `start.py` does not set it.
 9. Upgrading to 2.16.0 adds two tables to the book (version 12). A copy is kept as `before-upgrade-...`; older versions of the app
    cannot open an upgraded book.
-10. **Replying.** Write in the box below the messages and press **Send**. It works only on the computer running the app, and until 24 hours
-   after the customer's last message. Everywhere else the box offers **Copy reply** and **Open Messenger**. If Facebook refuses, the text
+10. **Replying.** Write in the box below the messages and press **Send**. It works on the computer running the app and on a phone unlocked with the PIN, until 24 hours
+   after the customer's last message. On a private server the box offers **Copy reply** and **Open Messenger**. If Facebook refuses, the text
    stays and the page says why. If the connection drops, the app checks the chat and never sends again by itself. Once Meta says that
    replying is not allowed, the app only copies, until a new key is connected.
 11. **Which order?** Messages are grouped by order. Press **Move** to correct a match. The rules are in `bakery/matching.py`.

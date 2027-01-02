@@ -16,7 +16,7 @@ class MessengerLayout(test_messenger.Messenger):
     def setUp(self):
         super().setUp()
         test_layout.Layout.browser(self)
-        self.page = self.chrome.new_page(viewport={"width": 390, "height": 844})
+        self.page = self.new_page(viewport={"width": 390, "height": 844})
         self.page.set_default_timeout(8000)
         self.errors = []
         self.page.on("pageerror", lambda x: self.errors.append(str(x)))
@@ -175,12 +175,6 @@ class MessengerLayout(test_messenger.Messenger):
         p.unroute("**/send")
         p.unroute("**/facebook/live")
         self.face.answer = None
-        with patch("bakery.web.on_this_computer", lambda *_: False):
-            self.go(self.url())
-            p.get_by_text("use the computer running it").first.wait_for()
-            p.wait_for_timeout(800)
-            self.assertEqual(p.locator("#send").count(), 0)
-            self.fits("r11-phone")
 
     def test_pause(self):
         self.connect()

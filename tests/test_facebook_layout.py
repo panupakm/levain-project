@@ -19,7 +19,7 @@ class FacebookLayout(test_facebook.Facebook):
     def setUp(self):
         super().setUp()
         test_layout.Layout.browser(self)
-        self.page = self.chrome.new_page(viewport={"width": 390, "height": 844})
+        self.page = self.new_page(viewport={"width": 390, "height": 844})
         self.page.set_default_timeout(8000)
         self.errors = []
         self.page.on("pageerror", lambda x: self.errors.append(str(x)))
@@ -47,6 +47,7 @@ class FacebookLayout(test_facebook.Facebook):
 
     def press(self, label):
         self.page.get_by_role("button", name=label, exact=True).first.click()
+        self.page.wait_for_timeout(300)  # the page first asks whether this browser is still signed in, then sends the form
 
     def test_from_setup_to_a_saved_order(self):
         p = self.page
@@ -163,9 +164,6 @@ class FacebookLayout(test_facebook.Facebook):
     def test_other_screens_fit(self):
         self.connect()
         self.go("/facebook")
-        self.page.get_by_label("Show Facebook chats on phones").uncheck()
-        self.page.get_by_text("Saved. Chats are hidden on phones.").wait_for()
-        self.assertFalse(self.fb.state["lan"])
         self.fits("settings")
         for name, path in (("disconnect", "/facebook/disconnect"), ("more", "/more"), ("backup", "/backup")):
             self.go(path)

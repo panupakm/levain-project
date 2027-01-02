@@ -58,6 +58,11 @@ function lockRows() {
     tr.cells[0].append(b);
   }
 }
+// Why the app did not save. 401: this browser is no longer signed in, or this phone is locked and lock.js says so.
+function whyNot(res, page) {
+  const said = page.querySelector(".flag[role=alert]")?.textContent;
+  return res.status !== 401 ? said || "Reload the page and try again." : document.getElementById("gate") ? "" : "This browser is not signed in.";
+}
 let queue = Promise.resolve();
 function saveRow(tr, what) {
   const box = tr.querySelector("[data-save=done]"), weight = tr.querySelector("[data-save=actual]");
@@ -95,7 +100,7 @@ function saveRow(tr, what) {
         dirty = !!document.querySelector("[data-failed]");
         return;
       }
-      problem = "Not saved. " + (page.querySelector(".flag[role=alert]")?.textContent || "Reload the page and try again.");
+      problem = "Not saved. " + whyNot(res, page);
     } catch { /* the app could not be reached */ }
     const now = document.getElementById(tr.id);
     now.querySelector("[data-failed]")?.remove();
@@ -148,8 +153,7 @@ function send(fields) {
         {method: "POST", body: new URLSearchParams({now: "1", ...fields}), signal: stop.signal});
       const page = new DOMParser().parseFromString(await res.text(), "text/html");
       if (!res.ok || !page.getElementById("now"))
-        return {refused: !!page.querySelector(".flag[role=alert]"),
-          problem: "Not saved. " + (page.querySelector(".flag[role=alert]")?.textContent || "Reload the page and try again.")};
+        return {refused: res.status !== 401 && !!page.querySelector(".flag[role=alert]"), problem: "Not saved. " + whyNot(res, page)};
       showNow(page);
       return {set: new URL(res.url).searchParams.get("set")};
     } catch { return {problem: "Not saved. Is the app still running?"}; }
@@ -550,7 +554,7 @@ function showReply(r) {
   if (!r || sending) return;
   const was = reply.dataset.state, ok = r.state === "ok";
   putHtml("rleft", r.left);
-  if (!(was === "ok" && !r.state)) putHtml("rnote", r.note);  // "Sent" stays until the next typing
+  if (!(was === "ok" && !r.state) && !(reply.dataset.copied && !r.note)) putHtml("rnote", r.note);  // "Sent" and "Copied" stay until the next typing
   putHtml("racts", r.acts);
   if (!reply.dataset.whole) putHtml("rlabel", r.label);
   const inbox = document.getElementById("inbox"), word = document.getElementById("qasend");
@@ -590,6 +594,12 @@ async function sendReply() {
   let answer = null, refused = "";
   try {
     const res = await fetch(`/chats/${reply.dataset.chat}/send`, {method: "POST", body: new URLSearchParams({text: box.value, token: reply.dataset.token})});
+    if (res.status === 401) {  // nothing was sent: the phone is locked, or this browser is not signed in
+      sending = box.readOnly = b.disabled = false;
+      b.textContent = "Send";
+      if (!document.getElementById("gate")) { err.textContent = "Not sent: this browser is not signed in."; err.hidden = false; }
+      return;
+    }
     if (res.status === 403) refused = await res.text();
     else answer = (await res.json()).reply;
   } catch { /* the app itself did not answer; the next look asks what happened */ }
@@ -738,3 +748,35 @@ if (first) {
   to.tabIndex = -1;
   to.focus({preventScroll: !bad});
 }
+
+document.addEventListener("change", e => {
+  if ("show" in e.target.dataset) for (const x of e.target.form.querySelectorAll(".pin")) x.type = e.target.checked ? "text" : "password";
+});
+// Setting up the phone: goes on by itself once the phone has opened the address.
+if (document.querySelector("[data-phonecheck]")) {
+  const poll = setInterval(async () => {
+    try { if (!document.hidden && (await (await fetch("/phone/seen")).json()).ok) { clearInterval(poll); location.replace("/phone/setup/3"); } } catch { /* ask again */ }
+  }, 3000);
+}
+// On the computer: a browser that is no longer signed in is told before the page is left, so what was typed stays. On a phone, lock.js does this.
+let cleared = false;
+window.addEventListener("submit", async e => {
+  if (e.defaultPrevented || document.getElementById("gate")) return;
+  if (cleared) { cleared = false; return; }
+  e.preventDefault();
+  const form = e.target, by = e.submitter;
+  let out = false;
+  try { out = (await fetch("/phone/seen")).status === 401; } catch { /* the browser says that the app is not running */ }
+  document.getElementById("signedout")?.remove();
+  if (!out) {
+    cleared = true;
+    form.requestSubmit(by?.form === form ? by : undefined);
+    cleared = false;
+    return;
+  }
+  if (form.matches("[data-log]")) dirty = true;
+  const flag = document.createElement("div");
+  flag.id = "signedout"; flag.className = "flag"; flag.setAttribute("role", "alert");
+  flag.innerHTML = "<strong>Not saved: this browser is not signed in</strong><p>Sign in from a new tab. Then come back to this tab and save again.</p>";
+  (by || form).before(flag);
+});

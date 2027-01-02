@@ -20,7 +20,7 @@ class NotAllowed(Exception):
 
 
 # What the menu and the Orders tabs say about Facebook; web.py sets it for each request.
-FB = {"news": 0, "tab": False, "note": ""}
+FB = {"news": 0, "tab": False, "note": "", "server": False}
 
 
 def e(v):
@@ -55,8 +55,14 @@ MORE = [
     ("/durations", "Step times", "Minutes per step, oven load and temperature", '<circle class="f" cx="12" cy="12" r="8"/><path class="cut" d="M12 8v4l3 2"/>'),
     ("/prices", "Prices and fees", "Loaf prices and delivery", '<path class="f" d="M4 12V4h8l8 8-8 8z"/><path class="cut" d="M8 8h.01"/>'),
     ("/facebook", "Facebook Page", "Get orders from your Page's messages", '<path class="f" d="M4 5h16v11h-9l-4 4v-4H4z"/><path class="cut" d="M8 9h8M8 12h5"/>'),
+    ("/phone", "Phone", "Use Levain on your phone", '<path class="f" d="M7 3h10v18H7z"/><path class="cut" d="M11 18h2"/>'),
     ("/backup", "Backup", "Save or restore the book", '<path d="M12 4v10M8 10l4 4 4-4M5 19h14"/>'),
 ]
+
+
+def more():
+    """A private server has no page about phones: nothing there is "this computer"."""
+    return [m for m in MORE if m[0] != "/phone" or not FB["server"]]
 
 
 def menu(at):
@@ -73,12 +79,13 @@ def menu(at):
     under = at == "/more" or at in [m[0] for m in MORE]
     return ('<nav class="nav" aria-label="Main">' + "".join(item(h, t, i, h == at) for h, t, _, i in MENU)
             + item("/more", "More", '<path d="M4 7h16M4 12h16M4 17h16"/>', under, ' class="slim"') + "<hr>"
-            + "".join(item(h, t, i, h == at, ' class="wide"') for h, t, _, i in MORE) + "</nav>")
+            + "".join(item(h, t, i, h == at, ' class="wide"') for h, t, _, i in more()) + "</nav>")
 
 
 def more_page(app, con, args, form, err):
-    rows = "".join(f'<li><a href="{h}"><span class="g">{t}<small>{e(FB["note"]) if h == "/facebook" and FB["note"] else what}</small></span><span aria-hidden="true">›</span></a></li>' for h, t, what, _ in MORE)
-    return page("More", f'<h1>More</h1><ul class="list links">{rows}</ul>', at="/more")
+    from . import phone_screens as P
+    rows = "".join(f'<li><a href="{h}"><span class="g">{t}<small>{e(FB["note"]) if h == "/facebook" and FB["note"] else what}</small></span><span aria-hidden="true">›</span></a></li>' for h, t, what, _ in more())
+    return page("More", f'<h1>More</h1>{P.lock_bar(app)}<ul class="list links">{rows}</ul>', at="/more")
 
 
 def page(title, body, crumbs=(), at=None):
@@ -171,13 +178,14 @@ def status_post(app, con, args, form):
 
 
 def home(app, con, args, form, err):
+    from . import phone_screens as P
     rows = ""
     for c in con.execute("SELECT * FROM bake_cycle ORDER BY bake_date DESC").fetchall():
         loaves = sum(b["loaves"] for b in R.batches(con, c["id"]))
         checked = con.execute("SELECT COUNT(*) FROM quality_check WHERE bake_cycle_id=?", (c["id"],)).fetchone()[0]
         rows += (f'<div class="row"><a href="/cycle/{c["id"]}">{e(dates(c))}</a>'
                  f'<span class="dim">{f"{loaves} loaves" if loaves else "No plan yet"}{f", {checked} checked" if checked else ""}</span>{status_tag(con, c)}</div>')
-    return page("Bakes", f"""<h1>Bakes</h1>{flag(err)}{rows or '<p>No bakes yet. Add the Saturday you bake.</p>'}
+    return page("Bakes", f"""<h1>Bakes</h1>{P.notice(app)}{flag(err)}{rows or '<p>No bakes yet. Add the Saturday you bake.</p>'}
 <h2>Add a bake</h2><form method="post"><div class="row"><label for="d">Bake Saturday</label>
 <input id="d" type="date" name="bake_date" required value="{e(form.get('bake_date', R.suggest_date()))}"><button>Add bake</button></div></form>
 <p class="dim">Version {e(__version__)}</p>""")

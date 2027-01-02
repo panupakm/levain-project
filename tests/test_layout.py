@@ -34,7 +34,7 @@ class Layout(test_now.Now):
         # Our own Chromium process: Playwright's close() can wait forever for its crash helper.
         home = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        own = subprocess.Popen([CHROME, "--headless=new", "--no-sandbox", "--remote-debugging-port=0", f"--user-data-dir={home.name}", "about:blank"],
+        own = subprocess.Popen([CHROME, "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--remote-debugging-port=0", f"--user-data-dir={home.name}", *getattr(self, "chrome_args", ()), "about:blank"],
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(own.wait)
         self.addCleanup(own.kill)
@@ -46,11 +46,16 @@ class Layout(test_now.Now):
         pw = sync_playwright().start()
         self.addCleanup(pw.stop)
         self.chrome = pw.chromium.connect_over_cdp("http://127.0.0.1:" + port.read_text().split()[0])
-        self.base = f"http://127.0.0.1:{self.srv.server_port}"
+        self.new_page = lambda **k: Layout.signed_page(self, **k)  # the Facebook tests borrow browser()
+
+    def signed_page(self, **k):
+        context = self.chrome.new_context(**k)
+        context.add_cookies([{"name": self.app.access.cookie, "value": self.cookie, "url": self.base}])
+        return context.new_page()
 
     def open(self, w, h, when, text=1):
         self.clock(when)
-        page = self.chrome.new_page(viewport={"width": w, "height": h})
+        page = self.new_page(viewport={"width": w, "height": h})
         page.set_default_timeout(8000)
         start = datetime.datetime.fromisoformat(when + "+07:00").timestamp() * 1000
         page.add_init_script(f"const real = Date.now, t0 = real(); window.skip = 0; Date.now = () => {start} + real() - t0 + window.skip")

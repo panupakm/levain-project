@@ -231,10 +231,39 @@ class Web(unittest.TestCase):
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(self.srv.server_close)
         self.addCleanup(self.srv.shutdown)
+        self.base = f"http://127.0.0.1:{self.srv.server_port}"
+        a = self.app.access
+        a.name = "127.0.0.1"  # as on a computer without IPv6; test_lock uses the usual name
+        self.cookie = a.sign_in(a.new_link(0).split("/in/")[1])
+
+    def signed(self, headers=()):
+        """Headers as the signed-in browser on the computer sends them. None leaves one out."""
+        both = {"Cookie": f"{self.app.access.cookie}={self.cookie}", "Origin": self.base, **dict(headers)}
+        return {k: v for k, v in both.items() if v is not None}
+
+    PHONE = "https://mac.example.ts.net:8443"  # made up, like the PIN
+
+    def phone_server(self):
+        """The port that only Tailscale Serve would point to."""
+        if not hasattr(self, "private"):
+            self.app.access.address = self.PHONE
+            self.private = make_server(self.app, "127.0.0.1", 0, True)
+            threading.Thread(target=self.private.serve_forever, daemon=True).start()
+            self.addCleanup(self.private.server_close)
+            self.addCleanup(self.private.shutdown)
+        return self.private.server_port
+
+    def on_phone(self, path, form=None, **headers):
+        """As a phone unlocked with the PIN asks it, through Tailscale Serve."""
+        port = self.phone_server()
+        if not self.app.access.phones:
+            self.app.access.set_pin("482915", "482915")
+            self.pass_ = self.app.access.try_pin("482915")[0]
+        return self.req(f"http://127.0.0.1:{port}{path}", form, **{"Host": self.PHONE[8:], "Origin": self.PHONE, "Cookie": f"{self.app.access.phone_cookie}={self.pass_}", **headers})
 
     def req(self, path, form=None, **headers):
         data = urllib.parse.urlencode(form).encode() if form is not None else None
-        r = urllib.request.Request(f"http://127.0.0.1:{self.srv.server_port}{path}", data, headers)
+        r = urllib.request.Request(path if path.startswith("http") else self.base + path, data, self.signed(headers))
         try:
             with urllib.request.urlopen(r) as f:
                 return f.status, f.read().decode()

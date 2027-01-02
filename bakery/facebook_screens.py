@@ -121,9 +121,9 @@ def watch(app, reload=False):
 
 
 def need_computer(app):
-    """The one check for the key, setup steps 3 to 5, disconnecting, stopping, deleting and the phones switch.
+    """The one check for the key, setup steps 3 to 5, disconnecting, stopping, deleting and setting the PIN.
 
-    web.py decides app.local: with --manage-from-any-device every device that can open the app counts."""
+    web.py decides app.local: a browser signed in on the computer. With --manage-from-any-device every device that can open the app counts."""
     if not app.local:
         raise NotAllowed("You can do this only on the computer running the app.")
 
@@ -131,15 +131,6 @@ def need_computer(app):
 def host(app):
     """Where the key and the chats are kept."""
     return "your private server" if app.anywhere else "this computer"
-
-
-def may_read(app):
-    return app.local or app.anywhere or app.fb.state["lan"]
-
-
-def need_chats(app):
-    if not may_read(app):
-        raise NotAllowed("Chats are turned off on phones. You can read them on the computer running the app.")
 
 
 def set_menu(app, con):
@@ -151,7 +142,7 @@ def set_menu(app, con):
         text = f"Connected to {s['page']['name']}"
     else:
         text = f"Setup: step {place(s)} of 5" if s["started"] else ""
-    FB.update(news=app.fb.news() if may_read(app) else 0, tab=s["ready"] or moved or bool(app.fb.chats), note=text)
+    FB.update(news=app.fb.news(), tab=s["ready"] or moved or bool(app.fb.chats), note=text, server=app.anywhere)
 
 
 def place(s):
@@ -241,16 +232,15 @@ def settings_page(app, con, args, form, err):
         state = f'<div class="card"><p class="ok"><strong>Connected to {e(s["page"]["name"])}</strong></p><div id="fbconn">{connection(app, con, True)}</div></div>'
     else:
         state = f'<div id="fbconn">{connection(app, con)}</div>'
-    later = '<p class="dim">You can change this on the computer running the app.</p>'
     if app.local:
-        phones = phone_switch(app, "Untick this to read chats only on this computer.")
         link = acts(go("/facebook/setup/3", "Connect again", "button quiet"), go("/facebook/disconnect", "Disconnect", "button quiet") if s["ready"] else "")
     else:
-        phones = f"<p>{'Shown on phones. Anyone on your Wi-Fi who opens the app can read them too.' if s['lan'] else 'Shown only on the computer.'}</p>{later}"
-        link = later
+        link = '<p class="dim">To change this, use the computer running Levain.</p>'
+    phones = ("<h2>Chats on phones</h2><p>Anyone you allow into your Tailscale network who can open this app can read these chats.</p>" if app.anywhere
+              else '<p>To use Levain on your phone, open <a href="/phone">Phone</a>.</p>')
     n, day = s["auto"] or (0, "")
     last = f"{n} {'chat' if n == 1 else 'chats'} on {short(day)}" if n else "none yet"
-    return page("Facebook Page", f"""{top}{state}<h2>Chats on phones</h2>{phones}
+    return page("Facebook Page", f"""{top}{state}{phones}
 <h2>Replies</h2><p>Levain sends a reply only when you press Send.</p>{questions_link()}
 <h2>Order form for customers</h2><p class="dim">Paste this into your Page's replies.</p>{template(app)}
 <h2>Old chats</h2><p>{RULE_90} If the customer writes again, or you move the chat to To do, the count stops.</p><p>To do chats are never deleted automatically. Orders, customers and everything on Facebook stay.</p>
@@ -260,14 +250,6 @@ def settings_page(app, con, args, form, err):
 
 def questions_link():
     return f"<h2>Questions in Messenger</h2><p>New customers can tap a question and get the answer at once.</p><p>{go(A.AT, 'Questions in Messenger', 'button quiet')}</p>"
-
-
-def phone_switch(app, hint):
-    s = app.fb.state
-    if app.anywhere:  # the server cannot tell a phone from a computer
-        return "<p>Anyone you allow into your Tailscale network who can open this app can read these chats.</p>"
-    return (f'<form method="post" action="/facebook" data-auto><input type="hidden" name="do" value="lan"><label class="tickrow"><input type="checkbox" name="lan" value="1"{" checked" if s["lan"] else ""} '
-            f'data-on="Saved. Chats are shown on phones." data-off="Saved. Chats are hidden on phones."><span>Show Facebook chats on phones<small>Anyone on your Wi-Fi who opens the app can read them too. {hint}</small></span></label><p role="status"></p></form>')
 
 
 def settings_post(app, con, args, form):
@@ -280,10 +262,8 @@ def settings_post(app, con, args, form):
         fb.set(tlang="th" if form.get("lang") == "th" else "en")
         return "/facebook"
     need_computer(app)
-    if do == "lan" and app.anywhere:
-        raise NotAllowed("There is no such switch here: any device that can open the app can read the chats.")
-    if do == "lan":
-        fb.set(lan=form.get("lan") == "1")
+    if do == "lan":  # a switch that older versions had. What it saved is left alone and no longer used
+        raise NotAllowed("There is no such switch any more.")
     return "/facebook"
 
 
@@ -414,7 +394,7 @@ def step_2(app):
 def step_3(app):
     fb, s = app.fb, app.fb.state
     if not app.local:
-        return computer_card("The key opens your Page's messages, and this Wi-Fi connection is not protected. Enter it only on the computer running the app.")
+        return computer_card("The key opens your Page's messages. Enter it only on the computer running the app.")
     works = '<p class="ok">The key works and can read messages</p>'
     if fb.pending and fb.pending["page"]:
         return (f'<div class="card" role="status">{works}<h2>Is this your shop\'s Page?</h2><p class="big">{e(fb.pending["page"]["name"])}</p>'
@@ -545,7 +525,7 @@ def step_5(app):
     week = F.now() - 7 * 86400
     rows = "".join(tick("pick_" + p["id"], p["name"] or F.NAMELESS, f"Last message: {F.stamp(p['t'], True)}", p["t"] >= week if chosen is None else p["id"] in chosen) for p in fb.people)
     return f"""{failed}<p>Choose which chats to bring in now. Any other chat appears when that person next writes.</p><form method="post" id="picks"><fieldset><legend>Chats on your Page</legend>{rows or "<p>No chats yet.</p>"}</fieldset>
-<p class="dim">Chats from the last 7 days are ticked.</p></form><h2>Chats on phones</h2>{phone_switch(app, "Untick this to read chats only on this computer. You can change it later.")}{acts('<button form="picks" name="do" value="finish">Finish setup</button>')}"""
+<p class="dim">Chats from the last 7 days are ticked.</p></form>{acts('<button form="picks" name="do" value="finish">Finish setup</button>')}"""
 
 
 def setup_post(app, con, args, form):
@@ -673,11 +653,6 @@ def bubble(app, c, m, extra=""):
     return f'<li{" class=us" if m["me"] else ""}><small>{who}, {F.stamp(m["t"], True)}{". Sent" if m.get("sent") else ""}</small>{text}{extra}</li>'
 
 
-def hidden_page():
-    return page("Chats", f"""{Z.order_tabs("/chats")}<h1>Chats</h1><div class="card"><h2>Chats are turned off on phones</h2><p>You can read them on the computer running the app. Adding orders works here as usual.</p>
-<p>To turn them on, open More, then Facebook Page, on the computer.</p></div>""", at="/orders")
-
-
 def going_soon(chats):
     """The last two weeks of Done chats that have no order: the one thing worth a second look."""
     if not chats:
@@ -698,8 +673,6 @@ def deleted_page():
 
 def chats_page(app, con, args, form, err):
     fb, s, done = app.fb, app.fb.state, bool(args[0])
-    if not may_read(app):
-        return hidden_page()
     head = f'{Z.order_tabs("/chats")}<h1>Chats</h1>{steer(app)}{A.reminder(app, con)}'
     moved = fb.moved(con)
     if not s["ready"] and not fb.chats and not moved:
@@ -736,7 +709,6 @@ def chats_page(app, con, args, form, err):
 
 
 def chats_post(app, con, args, form):
-    need_chats(app)
     fb, do = app.fb, form.get("do")
     c = fb.chats.get(form.get("chat"))
     if do == "check" and fb.state["ready"]:
@@ -848,15 +820,14 @@ def mode(app, c):
     """"send", or why this page can only copy."""
     s = app.fb.state
     if not app.sender:
-        return "away" if app.anywhere else "phone"
+        return "away"
     return "meta" if s["no_send"] else "off" if not s["ready"] else "send" if F.now() < app.fb.reply_by(c) else "late"
 
 
 def time_left(app, c, how):
     """The line above the box: how long Facebook still takes a reply, or why it is copied instead."""
     name = e(c["name"])
-    why = {"phone": "To send from Levain, use the computer running it. Here you can copy a reply and send it in Messenger.",
-           "late": f"Facebook's 24-hour limit has passed, so Levain cannot send. Copy your reply and try in Messenger, or wait until {name} writes again.",
+    why = {"late": f"Facebook's 24-hour limit has passed, so Levain cannot send. Copy your reply and try in Messenger, or wait until {name} writes again.",
            "meta": "Meta does not let Levain send replies. Copy your reply, then send it in Messenger.",
            "off": "Your Page is not connected, so Levain cannot send. Copy your reply, then send it in Messenger.",
            "away": "Levain cannot send from here. Copy your reply, then send it in Messenger."}.get(how)
@@ -900,7 +871,7 @@ def reply_state(app, c, token):
     state, told = outcome(app, c, token)
     if how == "send" and state == "late":
         how = "late"  # Facebook said so before this clock did
-    if how != "send" and state in ("meta", "late") or how == "phone" and state != "ok":
+    if how != "send" and state in ("meta", "late"):
         told = told if how == state else ""
     send = lambda label, cls="", off=False: f'<button type="button" id="send" class="{cls}"{" disabled" if off else ""}>{label}</button>'
     inbox = out(INBOX, "Open Messenger")
@@ -922,7 +893,7 @@ def live(app, form, local, sender):
     with app.lock:
         app.local, app.sender = local, sender
         c = app.fb.chats.get(form.get("chat", ""))
-        if not c or not may_read(app):
+        if not c:
             return {"v": app.fb.v}
         if "draft" in form:
             app.fb.keep_draft(c, form["draft"].replace("\r\n", "\n"))
@@ -999,8 +970,6 @@ def undo_note(app, c):
 
 
 def chat_page(app, con, args, form, err):
-    if not may_read(app):
-        return hidden_page()
     if args[0] not in app.fb.chats and args[0] in {F.slug(k) for k in F.cutoffs(con)}:
         return deleted_page()
     c, fb = get_chat(app, args[0]), app.fb
@@ -1061,7 +1030,6 @@ def move_post(app, con, c, form):
 
 
 def chat_post(app, con, args, form):
-    need_chats(app)
     c, fb, do = get_chat(app, args[0]), app.fb, form.get("do")
     here = f"/chats/{c['slug']}"
     if do == "move":
@@ -1103,7 +1071,7 @@ def chat_post(app, con, args, form):
 def order_messages(app, con, o):
     """On an order's own page: what was written about it. Read only."""
     chat = con.execute("SELECT chat_id FROM fb_chat_order WHERE order_id=?", (o["id"],)).fetchone()
-    if not chat or not may_read(app):
+    if not chat:
         return ""
     c, head = app.fb.chats.get(F.slug(chat[0])), "<h2>Messages about this order</h2>"
     if not c:
@@ -1116,8 +1084,6 @@ def order_messages(app, con, o):
 
 
 def saved_page(app, con, args, form, err):
-    if not may_read(app):
-        return hidden_page()
     c, o = get_chat(app, args[0]), Z.get_order(con, args[1])
     if o["id"] not in [x["id"] for x in M.of_chat(con, c["id"])]:
         raise NotFound
@@ -1140,15 +1106,12 @@ def saved_page(app, con, args, form, err):
 
 
 def saved_post(app, con, args, form):
-    need_chats(app)
     if form.get("do") == "lang":
         app.fb.set(lang="th" if form.get("lang") == "th" else "en")
     return f"/chats/{args[0]}/saved/{int(args[1])}"
 
 
 def delete_page(app, con, args, form, err):
-    if not may_read(app):
-        return hidden_page()
     c = get_chat(app, args[0])
     name, crumbs = e(c["name"]), [CHATS, (c["name"], f"/chats/{c['slug']}"), ("Delete messages", None)]
     if not app.local:

@@ -9,7 +9,7 @@ from . import db, orders as O
 
 ASK, NOT = "?", "x"
 
-# Three details the owner has not confirmed (2027-01-02). Each is decided here and nowhere else.
+# Three rules the owner confirmed (2027-01-02). Each is decided here and nowhere else.
 OPEN_DAYS = 3             # an order collects messages until this many days after its delivery date
 ONE_ORDER_TAKES_ALL = True  # with one open order, every message that does not look like a new order goes to it
 CANCELLED_ASKS = False    # True: the messages of a cancelled order ask "Which order?" again

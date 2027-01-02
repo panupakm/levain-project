@@ -836,8 +836,9 @@ def talk(app, con, c):
                     f'<div data-shown="{k}"><form method="post"><input type="hidden" name="do" value="move">{ids}<div class="choice">{picks}</div></form>{some}</div>{form}</section>')
             continue
         title = f"Order {e(order_line(con, orders[h]))}" if h in orders else "Not about an order" if h == M.NOT else ""
+        word = 'Move<span class="sr"> these messages to another order</span>' if title else "Move these messages"
         out += (f'<section class="grp{" on" if h in orders else ""}"><div class="gh">{f"<h3>{title}</h3>" if title else "<span></span>"}'
-                f'<button type="button" class="quiet" data-moving="{k}" data-shown="{k}">Move<span class="sr"> these messages to another order</span></button></div><div data-shown="{k}">{msgs}</div>{form}</section>')
+                f'<button type="button" class="quiet" data-moving="{k}" data-shown="{k}">{word}</button></div><div data-shown="{k}">{msgs}</div>{form}</section>')
     return out
 
 
@@ -875,7 +876,7 @@ def outcome(app, c, token):
     if (c.get("last") or {}).get("token") == token:
         return "ok", f'<p class="ok" role="status">Sent at {F.clock(c["last"]["at"])}.</p>'
     o = c.get("out")
-    if not o or o["state"] == "slow" and o.get("until", 0) <= F.now() or o["state"] == "key" and app.fb.state["ready"] and app.fb.state["trouble"] != "expired":
+    if not o or o["state"] == "slow" and o.get("until", 0) <= F.now() or o["state"] == "key" and app.fb.state["ready"] and app.fb.state["trouble"] != "expired" or o["state"] == "meta" and not app.fb.state["no_send"]:
         return "", ""
     here = "Your text is still here."
     say = {"sending": ("", ""),
@@ -888,7 +889,7 @@ def outcome(app, c, token):
            "net": ("Not sent: no internet", f"{here} Press Send when the internet is back."),
            "late": ("Not sent: Facebook's 24-hour limit has passed", here),
            "long": (f"Not sent: longer than {F.LONGEST:,} characters", f"{here} Make it shorter, or send it in two parts."),
-           "other": ("Not sent: Facebook refused this message", f"{here} Copy it, then send it in Messenger.")}[o["state"]]
+           "other": ("Not sent: Facebook refused this message", f"{here} Change it and try again, or copy it and send it in Messenger.")}[o["state"]]
     more = f"<p>{go('/facebook/setup/3', 'Connect again', 'button quiet')}</p>" if o["state"] == "key" else ""
     return o["state"], warn(say[0], say[1], more) if say[0] else ""
 
@@ -897,8 +898,10 @@ def reply_state(app, c, token):
     """Everything in the reply box that can change while it is open. app.js puts it on the page."""
     how = mode(app, c)
     state, told = outcome(app, c, token)
+    if how == "send" and state == "late":
+        how = "late"  # Facebook said so before this clock did
     if how != "send" and state in ("meta", "late") or how == "phone" and state != "ok":
-        told = told if how == "meta" else ""
+        told = told if how == state else ""
     send = lambda label, cls="", off=False: f'<button type="button" id="send" class="{cls}"{" disabled" if off else ""}>{label}</button>'
     inbox = out(INBOX, "Open Messenger")
     if state in ("sending", "unknown"):
@@ -923,6 +926,8 @@ def live(app, form, local, sender):
             return {"v": app.fb.v}
         if "draft" in form:
             app.fb.keep_draft(c, form["draft"].replace("\r\n", "\n"))
+        if "edited" in form or "draft" in form:
+            app.fb.edited(c, form.get("edited", form.get("draft", "")).replace("\r\n", "\n"))
         if form.get("watching") == "1":
             app.fb.viewing[c["slug"]] = F.now()
         return {"v": app.fb.v, "reply": reply_state(app, c, form.get("token", ""))}
@@ -1124,7 +1129,10 @@ def saved_page(app, con, args, form, err):
     else:
         top = f'<p class="ok">{e(O.loaves_text(O.lines(con, o["id"])))}, for delivery on {long(o["delivery_date"])}. {e(extra[0]) if extra else f"It is in the bake on {bake}."}</p>'
     sent = next((m for m in reversed(c["msgs"]) if m.get("sent") and f"#{o['id']}\n" in m["text"] and m.get("to") == o["token"]), None)
-    told = f'<p class="ok">You sent a summary of this order at {F.clock(sent["t"])}.</p>' if sent else '<p id="unsent">Nothing has been sent yet.</p>'
+    if sent:
+        day = "" if F.local(sent["t"]).date() == db.now().date() else f"on {F.day(sent['t'])} "
+        again = " Pressing Send sends another one." if mode(app, c) == "send" else ""
+    told = f'<p class="ok">You already sent a summary of this order {day}at {F.clock(sent["t"])}.{again}</p>' if sent else '<p id="unsent">Nothing has been sent yet.</p>'
     return page("Order saved", f"""<h1 data-focus>Order #{o["id"]} saved{" as waiting" if wait else ""}</h1>{top}<h2>Tell {name}</h2>{told}{languages(lang, "Summary language")}
 {reply_box(app, con, c, text=summary(con, o, lang), lang=lang)}<p class="dim">In Messenger, find the chat named {name}.</p>
 {acts(act("done", "Mark chat as done", "quiet", f"/chats/{c['slug']}"), go("/chats", "Back to chats", "button quiet"))}<p class="dim">{RULE_90} The order stays.</p>""",

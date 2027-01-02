@@ -657,6 +657,10 @@ class Facebook:
         M.match(c["msgs"], {m["id"] for m in fresh}, {o["token"]: o["id"] for o in M.of_chat(con, conv["id"]) if M.is_open(o)})
         if conv.get("person"):
             c["person"] = conv["person"]
+        out = c.get("out") or {}
+        if (theirs and out.get("state") in ("other", "late", "person")
+                or out.get("state") in ("other", "late") and any(m["me"] and M.plain(m["text"]) == M.plain(out["text"]) for m in fresh)):
+            c["out"] = None  # they wrote again, or the same text was sent in Messenger: the old refusal says nothing now
         self.brought = True
         self.save_chat(c)
 
@@ -691,6 +695,12 @@ class Facebook:
     def keep_draft(self, c, text):
         if (c.get("out") or {}).get("state") not in ("sending", "unknown") and c.get("draft", "") != text[:20000]:
             c["draft"] = text[:20000]
+            self.save_chat(c, quiet=True)
+
+    def edited(self, c, text):
+        """A message Facebook refused can be sent again once its text is different."""
+        if (c.get("out") or {}).get("state") == "other" and text.strip() != c["out"]["text"]:
+            c["out"] = None
             self.save_chat(c, quiet=True)
 
     def send(self, key_, text, token):

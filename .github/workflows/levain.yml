@@ -1,0 +1,98 @@
+name: Levain
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - run: pip install playwright==1.66.1
+      - name: All Levain tests, including the browser tests
+        run: python3 deploy/railway/run_tests.py
+      - name: Railway script tests
+        run: python3 -m unittest discover -v -s deploy/railway
+
+  online-start:
+    # Builds the image Railway would run and starts it with a made-up book.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Start the online version with a made-up book
+        run: |
+          deploy/railway/stage.sh HEAD "$RUNNER_TEMP/up"
+          docker build -q -t levain "$RUNNER_TEMP/up"
+          docker run --rm -v book:/data levain python -c "from pathlib import Path; from bakery import db; db.init(Path('/data/bakery.db'))"
+          docker run -d --name levain -v book:/data levain
+          for _ in $(seq 60); do
+            docker logs levain > "$RUNNER_TEMP/log" 2>&1
+            if grep -q "LEVAIN-DEPLOY .* RUNNING" "$RUNNER_TEMP/log"; then cat "$RUNNER_TEMP/log"; exit 0; fi
+            if grep -q "LEVAIN-DEPLOY .* FAILED" "$RUNNER_TEMP/log"; then break; fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/log"
+          echo "This version cannot run on Railway as it is."
+          exit 1
+
+  approval-is-on:
+    # Without a reviewer on the environment, GitHub would deploy without asking.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, online-start]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Check that a person must approve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/environments/production" --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length')
+          [ "$n" -ge 1 ] || { echo "The production environment has no required reviewer. Nothing was deployed."; exit 1; }
+
+  deploy:
+    needs: approval-is-on
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production
+    concurrency:
+      group: railway-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Refuse an old approval
+        run: |
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          [ "$tip" = "$GITHUB_SHA" ] || { echo "main has moved on since this run. Approve the newest run instead."; exit 1; }
+      - name: Get the Railway command
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo railway.tgz https://github.com/railwayapp/cli/releases/download/v5.91.2/railway-v5.91.2-x86_64-unknown-linux-gnu.tar.gz
+          echo "925961d6f8231cd9351165f8c7eb842675f971456fe4a062305555a231025e28  railway.tgz" | sha256sum -c
+          mkdir bin
+          tar -xzf railway.tgz -C bin
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Deploy this commit and wait for the checks
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_SERVICE_ID: 3c0ed747-66db-40d0-affc-5bf37b257081
+        run: |
+          deploy/railway/stage.sh "$GITHUB_SHA" "$RUNNER_TEMP/up"
+          python3 deploy/railway/deploy.py "$RUNNER_TEMP/up"

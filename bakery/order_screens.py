@@ -36,6 +36,30 @@ def about(con, c):
     return ", ".join([r["value"] for r in k["phone"]] + [f"LINE {r['value']}" for r in k["line"]] + [f"Facebook {r['value']}" for r in k["facebook"]])
 
 
+def who_line(con, c):
+    """The line under a name where a person is looked for or chosen: nickname, then phone and names."""
+    nick, rest = f"Nickname {c['nickname']}" if c["nickname"] else "", about(con, c)
+    return f"{nick}, {rest or 'no phone number'}" if nick else rest or "No phone number"
+
+
+def with_nickname(c):
+    """For the shop's own lists. Never for labels, messages or anything a customer or courier gets."""
+    return f"{c['name']} ({c['nickname']})" if c["nickname"] else c["name"]
+
+
+def search_text(con, rows):
+    """{customer id: what the search box looks in}. One value per line, so a search never runs from one into the next."""
+    found = {c["id"]: [c["name"]] + ([c["nickname"]] if c["nickname"] else []) for c in rows}
+    for k in con.execute("SELECT customer_id, value FROM customer_contact"):
+        if k["customer_id"] in found:
+            found[k["customer_id"]].append(k["value"])
+    return {cid: "\n".join(values) for cid, values in found.items()}
+
+
+SEARCH = ('<div class="field"><label for="find">Search by name, nickname, phone, LINE or Facebook name</label>'
+          '<input id="find" type="search" data-find autocomplete="off"></div>')
+
+
 def field(name, label, value="", kind="text", extra=""):
     return f'<div class="field"><label for="{name}">{e(label)}</label><input id="{name}" name="{name}" type="{kind}" value="{e(value)}"{extra}></div>'
 
@@ -61,14 +85,10 @@ def people(con, rows, href):
     """A searchable list. href(customer) gives the address each name opens."""
     if not rows:
         return '<p class="dim">No customers yet.</p>'
-    found = {c["id"]: [c["name"]] for c in rows}  # one value per line, so a search never runs from one into the next
-    for k in con.execute("SELECT customer_id, value FROM customer_contact"):
-        if k["customer_id"] in found:
-            found[k["customer_id"]].append(k["value"])
-    items = "".join(f'<li data-text="{e(chr(10).join(found[c["id"]]))}"><a href="{href(c)}">{e(c["name"])}<small>{e(about(con, c)) or "No phone number"}</small></a>'
+    found = search_text(con, rows)
+    items = "".join(f'<li data-text="{e(found[c["id"]])}"><a href="{href(c)}">{e(c["name"])}<small>{e(who_line(con, c))}</small></a>'
                     for c in rows)
-    return ('<div class="field"><label for="find">Search by name, phone, LINE or Facebook name</label><input id="find" type="search" data-find autocomplete="off"></div>'
-            f'<ul class="people">{items}</ul><p id="none" class="dim" hidden>No one matches.</p>')
+    return (SEARCH + f'<ul class="people">{items}</ul><p id="none" class="dim" hidden>No one matches.</p>')
 
 
 # ---- customers ----
@@ -95,7 +115,7 @@ def same_person(con, form, err):
         except db.BookError:
             who = []
         for c, why, _ in who:
-            found += (f'<div class="row"><span><strong>{e(c["name"])}</strong><br><span class="dim">{e(about(con, c))}<br>{e(", ".join(why).capitalize())}</span></span>'
+            found += (f'<div class="row"><span><strong>{e(c["name"])}</strong><br><span class="dim">{e(who_line(con, c) if c["nickname"] else about(con, c))}<br>{e(", ".join(why).capitalize())}</span></span>'
                       f'<button name="use" value="{c["id"]}">Same person</button></div>')
         if who and not who[0][2]:
             found += '<p><button class="quiet" name="different" value="1">Someone else: add as new</button></p>'
@@ -109,7 +129,8 @@ def new_customer_page(app, con, args, form, err):
     ordering, found = args[0] == "orders", same_person(con, form, err)
     v = lambda k: form.get(k, "")
     add = f"""<form method="post" data-log>{ENTER}{flag(err)}{found}
-{field("name", "Name", v("name"), extra=' autocomplete="off"')}{field("phone", "Phone number", v("phone"), "tel", ' autocomplete="off"')}
+{field("name", "Name", v("name"), extra=' autocomplete="off"')}{field("nickname", "Nickname", v("nickname"), extra=' autocomplete="off"')}
+{field("phone", "Phone number", v("phone"), "tel", ' autocomplete="off"')}
 {field("line", "LINE name", v("line"), extra=' autocomplete="off"')}{field("facebook", "Facebook name", v("facebook"), extra=' autocomplete="off"')}
 {area("address", "Delivery address", v("address"))}
 <p><button>{"Add and continue to the order" if ordering else "Add customer"}</button></p></form>"""
@@ -155,9 +176,10 @@ def customer_page(app, con, args, form, err):
         parts += area(f"a_{a['id']}", f"Delivery address {i + 1}", v(f"a_{a['id']}", a["address"]))
     parts += ADD.format(area("address", "Add a delivery address", v("address"))) + area("notes", "Notes", v("notes", c["notes"] or ""))
     more = ADD.format(f"<details><summary>Add another phone, LINE or Facebook name</summary>{spare}</details>") if spare else ""
-    details = f"""<form method="post" data-log>{field("name", "Name", v("name", c["name"]))}{parts}{more}
+    details = f"""<form method="post" data-log>{field("name", "Name", v("name", c["name"]))}{field("nickname", "Nickname", v("nickname", c["nickname"] or ""))}{parts}{more}
 {ADD.format('<p class="dim">Clear a box to remove it. Orders already saved keep the address they had.</p>')}<p><button>Save details</button></p></form>"""
-    return page(c["name"], f"""<h1>{e(c["name"])}</h1>{flag(err)}
+    nick = f'<p class="dim">Nickname {e(c["nickname"])}</p>' if c["nickname"] else ""
+    return page(c["name"], f"""<h1>{e(c["name"])}</h1>{nick}{flag(err)}
 <p><a class="button" href="/customers/{cid}/order">Add order</a></p>
 <h2>Order history</h2>{history(con, cid)}
 <h2>Details</h2>{saved_form(app, details, True, form)}
@@ -183,7 +205,7 @@ def merge_check_page(app, con, args, form, err):
     if a["id"] == b["id"]:
         raise NotFound
     n = lambda c: con.execute('SELECT COUNT(*) FROM "order" WHERE customer_id=?', (c["id"],)).fetchone()[0]
-    col = lambda c: [c["name"], about(con, c) or "None", "\n\n".join(x["address"] for x in O.addresses(con, c["id"])) or "None", n(c)]
+    col = lambda c: [c["name"], who_line(con, c) if c["nickname"] else about(con, c) or "None", "\n\n".join(x["address"] for x in O.addresses(con, c["id"])) or "None", n(c)]
     rows = "".join(f'<tr><th scope="row">{h}<td class="text">{e(x)}<td class="text">{e(y)}'
                    for h, x, y in zip(("Name", "Contact", "Addresses", "Orders"), col(a), col(b)))
     return page("Combine records", f"""<h1>Are these the same person?</h1>{flag(err)}
@@ -301,7 +323,7 @@ def order_form(con, c, form, err, o=None, had=None):
 
 def new_order_page(app, con, args, form, err):
     c = get_customer(con, args[0])
-    return page("Add order", f"""<h1>Order for {e(c["name"])}</h1><p class="dim">{e(about(con, c)) or "No phone number"}</p>{order_form(con, c, form, err)}""",
+    return page("Add order", f"""<h1>Order for {e(c["name"])}</h1><p class="dim">{e(who_line(con, c))}</p>{order_form(con, c, form, err)}""",
                 [ORDERS, ("Add order", "/orders/new"), (c["name"], None)])
 
 
@@ -343,7 +365,7 @@ def order_table(con, rows):
         phones = ", ".join(r["value"] for r in O.contacts(con, c["id"])["phone"])
         how = O.DELIVERY[o["delivery_type"]] + (f", {o['tracking']}" if o["tracking"] else "")
         note = f"<br><em>{e(o['notes'])}</em>" if o["notes"] else ""
-        body += (f'<tr><td><a href="/orders/{o["id"]}">#{o["id"]} {e(c["name"])}</a><br>{e(phones) or "<span class=tag>No phone number</span>"}{status_tag(con, o)}'
+        body += (f'<tr><td><a href="/orders/{o["id"]}">#{o["id"]} {e(with_nickname(c))}</a><br>{e(phones) or "<span class=tag>No phone number</span>"}{status_tag(con, o)}'
                  f'<td>{e(O.loaves_text(O.lines(con, o["id"])))}<td>{O.d_text(o["delivery_date"])}<br><span class="dim">{e(how)}, from {e(O.CHANNELS[o["channel"]])}</span>'
                  f'<td class="text">{e(o["address"] or "")}{note}<td class="pay">{pay(con, o)}')
     return f'<table class="orders"><thead><tr><th>Customer<th>Loaves<th>Delivery<th>Where<th>To pay</thead><tbody>{body}</tbody></table>'

@@ -895,19 +895,16 @@ def who_is(app, con, c, form, err):
     link, offer = '<input type="hidden" name="do" value="link">', ""
     named = c["name"] != F.NAMELESS
     for k, why, _ in O.matches(con, {"name": c["name"], "facebook": c["name"]}) if named and not err else ():
-        about = ", ".join(x for x in (Z.about(con, k), ", ".join(why).capitalize()) if x)
+        about = ", ".join(x for x in (Z.who_line(con, k) if k["nickname"] else Z.about(con, k), ", ".join(why).capitalize()) if x)
         offer += (f'<div class="card"><p><strong>{e(k["name"])}</strong><br><span class="dim">{e(about)}</span></p>'
                   f'<form method="post" class="one">{link}<button name="use" value="{k["id"]}">Same person</button></form></div>')
     people = O.customers(con)
-    values = {k["id"]: [k["name"]] for k in people}
-    for r in con.execute("SELECT customer_id, value FROM customer_contact"):
-        if r["customer_id"] in values:
-            values[r["customer_id"]].append(r["value"])
-    rows = "".join(f'<li data-text="{e(chr(10).join(values[k["id"]]))}"><button name="use" value="{k["id"]}">{e(k["name"])}<small>{e(Z.about(con, k)) or "No phone number"}</small></button></li>' for k in people)
-    search = (f'<div class="field"><label for="find">Search by name, phone, LINE or Facebook name</label><input id="find" type="search" data-find autocomplete="off"></div>'
-              f'<form method="post">{link}<ul class="people picks">{rows}</ul></form><p id="none" class="dim" hidden>No one matches.</p>') if people else ""
+    values = Z.search_text(con, people)
+    rows = "".join(f'<li data-text="{e(values[k["id"]])}"><button name="use" value="{k["id"]}">{e(k["name"])}<small>{e(Z.who_line(con, k))}</small></button></li>' for k in people)
+    search = (Z.SEARCH + f'<form method="post">{link}<ul class="people picks">{rows}</ul></form><p id="none" class="dim" hidden>No one matches.</p>') if people else ""
     new = (f'<h3>New customer</h3><form method="post" data-log>{Z.ENTER}<input type="hidden" name="do" value="add">{refused(err)}{Z.same_person(con, form, err)}'
            + Z.field("name", "Name", form.get("name", c["name"] if named else ""), extra=' autocomplete="off"')
+           + Z.field("nickname", "Nickname (optional)", form.get("nickname", ""), extra=' autocomplete="off"')
            + Z.field("phone", "Phone number (optional)", form.get("phone", ""), "tel", ' autocomplete="off"')
            + '<p><button class="quiet">Add and continue to the order</button></p></form>')
     back = f'<p>{go("?#order", "Cancel", "button quiet")}</p>' if app.edit else ""

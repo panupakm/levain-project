@@ -254,7 +254,7 @@ class Messenger(test_facebook.Facebook):
         self.connect()
         self.order_()
         con = db.connect(self.app.book)
-        con.executescript("ALTER TABLE fb_chat ADD COLUMN order_id INTEGER; UPDATE fb_chat SET order_id=1; DROP TABLE fb_chat_order; PRAGMA user_version = 12;")
+        con.executescript("ALTER TABLE fb_chat ADD COLUMN order_id INTEGER; UPDATE fb_chat SET order_id=1; DROP TABLE fb_chat_order; ALTER TABLE customer DROP COLUMN nickname; PRAGMA user_version = 12;")
         con.close()
         db.migrate(self.app.book)
         self.assertEqual([tuple(r) for r in self.book("SELECT * FROM fb_chat_order")], [("c1", 1)])

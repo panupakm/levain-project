@@ -99,8 +99,9 @@ keep an order, move it to another bake first. Customers stay. A "before-delete" 
    pressed; it is then kept outside the plan. Above 24 ordered or 26 planned there is a warning only.
 5. From Thursday 18:00 orders no longer change the plan. An order is then accepted only if the plan has spare loaves of that type.
 6. One person, one record: a phone number can belong to one customer only. The same name, LINE name or Facebook name asks first.
-   Two records of one person are joined with **Combine with another record** on the customer page.
-   Search on **Customers**, **Add order** and **Combine** finds people by name, phone, LINE name or Facebook name.
+   Two records of one person are joined with **Combine with another record** on the customer page. The kept record keeps its
+   nickname; a different one from the other record goes into Notes as "Also called ...". Two customers may share a nickname.
+   Search on **Customers**, **Add order** and **Combine** finds people by name, nickname, phone, LINE name or Facebook name.
 7. The bake's **Orders** page lists orders by delivery type and can be printed.
 8. **More > Prices and fees** holds the price of one loaf and the delivery fee rule, in whole THB: 1 to 2 loaves 50, each
    further loaf +15, counted over all loaf types. Pick up is free. Bike orders show **Fee pending** until the fare
@@ -155,6 +156,12 @@ It is optional, and nothing is contacted until you set it up.
 3. **Orders > Shop address** holds the sender name, phone and address.
 4. Changing the loaves, date, method or address of a packed order removes its Packed tick and says so on the sheet.
 5. The bake is **Completed** when every order is handed over. If nothing is ticked there, it goes by date as before.
+
+## Upgrading to 2.21.0
+
+Adds a nickname to customers (book version 14). Nothing else in the book changes. A copy is kept as `before-upgrade-...`. Older
+versions of the app cannot open the upgraded book: to go back, install the older version and put that copy in place of
+`data/bakery.db` while the app is stopped. Everything entered after the upgrade is then missing.
 
 ## Upgrading to 2.6.0
 

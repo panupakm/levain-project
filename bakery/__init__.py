@@ -1,1 +1,1 @@
-__version__ = "2.20.0-keys.3"
+__version__ = "2.22.0-nickname-keys.1"

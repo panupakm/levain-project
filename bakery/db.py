@@ -362,7 +362,9 @@ INSERT INTO fb_chat_order SELECT chat_id, order_id FROM fb_chat WHERE order_id I
 DROP TABLE fb_chat;
 ALTER TABLE fb_chat_new RENAME TO fb_chat;
 """
-VERSION = 13  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
+# Version 14: a customer can have a nickname (owner, 2027-01-02).
+SCHEMA_14 = "ALTER TABLE customer ADD COLUMN nickname TEXT"
+VERSION = 14  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
 
 # The owner's weights, 2027-01-01. style: (items replaced by these, [(matches, name, grams per loaf)])
 OWNER_WEIGHTS = {
@@ -516,6 +518,8 @@ def migrate(path, keep_copy=True):
                         con.execute(statement)
                 if con.execute("PRAGMA foreign_key_check").fetchone():
                     raise BookError("The upgrade found records that do not match. The book has not been changed.")
+            if had < 14 <= VERSION:
+                con.execute(SCHEMA_14)
             con.execute(f"PRAGMA user_version = {VERSION}")
             con.execute("COMMIT")
         except BaseException:

@@ -190,6 +190,7 @@ class KeyLayout(FL.FacebookLayout):
         p.locator("#send").click()
         p.get_by_text("Not sent: Facebook refused permission").wait_for()
         self.assertEqual(p.input_value("#box"), text)
+        self.assertEqual((p.inner_text("#racts").strip(), p.locator("#send").is_enabled()), ("Send", True))  # it stayed on "Sending…"
         self.fits("chat-reply-perm")
         self.fb.set(trouble=None)
         self.chat()["out"] = None

@@ -585,6 +585,7 @@ async function sendReply() {
   const b = document.getElementById("send");
   b.disabled = box.readOnly = true;
   b.textContent = "Sending…";
+  document.getElementById("racts").dataset.html = "?";  // changed by hand, so the answer puts Send back even if nothing else changed
   putHtml("rnote", "");
   await drafted;
   let answer = null, refused = "";

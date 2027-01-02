@@ -14,6 +14,9 @@ class KeyLayout(FL.FacebookLayout):
         locals()[_n] = None
     del _n
 
+    def chat(self):
+        return self.fb.chats[F.slug("c1")]
+
     def work(self):
         """The background worker, which these tests run by hand."""
         self.fb.tick()
@@ -118,10 +121,98 @@ class KeyLayout(FL.FacebookLayout):
         self.page.get_by_role("button", name="Delete key").click()
         self.page.get_by_text("We do not know if your last reply was sent").wait_for()
         self.fits("deleted")
-        self.go(self.url())
-        self.fits("chat-reply-unknown")
         F.write(self.fb.dir / "key.txt", KEY)
         self.go("/facebook")
         self.fits("key-details-missing")
         self.go("/facebook/delete")
         self.fits("delete-details-missing")
+
+    def test_other_states_fit(self):
+        """A key being checked, connecting again, both Chats warnings, and a phone, which gets no buttons."""
+        self.connect()
+        p = self.page
+        self.set("ok")
+        self.fb.probe = True
+        self.go("/facebook")
+        p.locator("#fbkey").get_by_text("Checking…").wait_for()
+        self.fits("key-checking")
+        self.fb.probe = False
+        self.go("/facebook/setup/3")
+        self.fits("connect-again")
+        for kind in ("rejected", "perm"):
+            self.set(kind)
+            self.go("/chats")
+            self.fits("chats-" + kind)
+        self.set("ok")
+        with patch("bakery.web.on_this_computer", return_value=False):
+            self.go("/facebook")
+            p.get_by_text("use the computer running Levain").first.wait_for()
+            self.assertEqual(p.locator("#fbkey button, #fbkey a").count(), 0)
+            self.fits("key-phone")
+
+    def test_step_4_permission_refused(self):
+        self.to_step_3()
+        self.key()
+        self.post("/facebook/setup/3", do="yes")
+        self.face.fail = F.Trouble("perm")
+        self.fb.tick()  # looking for chats
+        self.go("/facebook/setup/4")
+        self.page.get_by_text("make a new key, and agree to everything").wait_for()
+        self.fits("step4-perm")
+
+    def delete(self, name, chats=False):
+        p = self.page
+        self.go("/facebook/delete")
+        if chats:
+            p.get_by_label("Delete them too").check()
+        p.get_by_role("button", name="Delete key").click()
+        p.get_by_text("Key deleted from this copy of Levain").wait_for()
+        self.fits(name)
+
+    def test_deleted_with_the_chats(self):
+        self.connect()
+        self.delete("deleted-chats-too", chats=True)
+
+    def test_deleted_after_a_rejection(self):
+        self.connect()
+        self.set("rejected")
+        self.delete("deleted-rejected")
+        self.assertEqual(self.page.get_by_text("three dots").count(), 0)  # nothing left to cancel
+
+    def test_reply_stays_when_the_key_is_gone(self):
+        """A reply typed by hand stays in the box after each way it can fail."""
+        self.connect()
+        p, text = self.page, "Yes, after 5 is fine."
+        self.go(self.url())
+        self.press("Write a reply")
+        p.fill("#box", text)
+        self.fb.set(trouble="perm")
+        p.locator("#send").click()
+        p.get_by_text("Not sent: Facebook refused permission").wait_for()
+        self.assertEqual(p.input_value("#box"), text)
+        self.fits("chat-reply-perm")
+        self.fb.set(trouble=None)
+        self.chat()["out"] = None
+        self.go(self.url())
+        p.fill("#box", text)
+        self.face.answer, self.face.arrives = F.Trouble("unknown"), False
+        p.locator("#send").click()
+        p.get_by_text("We do not know if this was sent").wait_for()
+        self.delete("deleted-reply-unknown")
+        self.go(self.url())
+        p.get_by_text("Look in Messenger before you send it again.").wait_for()
+        self.assertEqual(p.input_value("#box"), text)
+        self.assertEqual(p.locator("#copyreply").get_attribute("class"), "quiet")
+        self.fits("chat-reply-unknown")
+
+    def test_reply_sent_after_the_key_was_deleted(self):
+        self.connect()
+        p, text = self.page, "Yes, after 5 is fine."
+        self.go(self.url())
+        self.press("Write a reply")
+        p.fill("#box", text)
+        self.post("/facebook/delete", chats="keep")
+        p.locator("#send").click()
+        p.get_by_text("Not sent: your Page is not connected").wait_for()
+        self.assertEqual(p.input_value("#box"), text)
+        self.fits("chat-reply-off")

@@ -8,6 +8,8 @@ from tests.fake_facebook import KEY, PAGE
 
 SHOTS = os.environ.get("FB_SHOTS")
 SIZES = [(340, 664, 1), (390, 844, 1), (900, 800, 1), (1280, 900, 1), (390, 844, 2), (1280, 900, 2)]
+if os.environ.get("FIT_SIZE"):  # one size per run, for a computer that is short of memory
+    SIZES = [SIZES[int(os.environ["FIT_SIZE"])]]
 
 
 @unittest.skipUnless(test_layout.sync_playwright and test_layout.CHROME, "needs Playwright and Chromium")

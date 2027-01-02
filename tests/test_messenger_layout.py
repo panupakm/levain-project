@@ -120,6 +120,7 @@ class MessengerLayout(test_messenger.Messenger):
             p.locator("#rnote .flag").wait_for()
             self.assertEqual(p.input_value("#box"), "Yes, after 5 is fine.")
             self.assertEqual(p.get_by_role("link", name="Open Messenger").count(), 1, kind)
+            self.assertEqual(p.get_by_text("Sending…").count(), 0, kind)
             self.fits("r11-refused-" + kind)
             self.fb.set(slow_until=0, trouble=None, no_send=False)
             self.chat()["out"] = None

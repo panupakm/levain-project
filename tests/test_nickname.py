@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from bakery import db, orders as O, records as R
+from bakery import db, orders as O
 from bakery.backup import Backups
 from tests import test_messenger, test_orders
 from tests.test_slice_a import Web as WebBase
@@ -97,7 +97,7 @@ class Nickname(unittest.TestCase):
             b = Backups(path)
             b.restore(copy.name)  # an old copy is brought up to date
             self.assertIsNone(dump(path)["customer"][0]["nickname"])
-            self.assertEqual(R.cycle(db.connect(path), 1)["bake_date"], "2027-01-16")
+            self.assertEqual(dump(path)["bake_cycle"], before["bake_cycle"])
 
 
 class Screens(WebBase):
@@ -157,7 +157,7 @@ class InChats(test_messenger.Messenger):
         self.assertIn("Nickname พลอย, no phone number, Same name", html)
         self.assertIn(">Nickname (optional)</label>", html)
         self.post(self.url(), do="add", name="Mali", nickname="Ploy")
-        self.assertEqual(self.book("SELECT nickname FROM customer WHERE name='Mali'"), [("Ploy",)])
+        self.assertEqual(self.book("SELECT nickname FROM customer WHERE name='Mali'")[0][0], "Ploy")
         self.order_()
         oid = self.book('SELECT id FROM "order"')[0][0]
         for path in (self.url(), f"{self.url()}/saved/{oid}"):  # quick answers, both languages of the summary, the reply box

@@ -189,6 +189,7 @@ class KeyLayout(FL.FacebookLayout):
         self.fb.set(trouble="perm")
         p.locator("#send").click()
         p.get_by_text("Not sent: Facebook refused permission").wait_for()
+        p.locator("#fbconn").get_by_text("Facebook refused permission").wait_for()
         self.assertEqual(p.input_value("#box"), text)
         self.assertEqual((p.inner_text("#racts").strip(), p.locator("#send").is_enabled()), ("Send", True))  # it stayed on "Sending…"
         self.fits("chat-reply-perm")
@@ -215,5 +216,6 @@ class KeyLayout(FL.FacebookLayout):
         self.post("/facebook/delete", chats="keep")
         p.locator("#send").click()
         p.get_by_text("Not sent: your Page is not connected").wait_for()
+        p.get_by_text("These are the chats you kept").wait_for()
         self.assertEqual(p.input_value("#box"), text)
         self.fits("chat-reply-off")

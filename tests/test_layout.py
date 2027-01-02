@@ -46,7 +46,7 @@ class Layout(test_now.Now):
         # Our own Chromium process: Playwright's close() can wait forever for its crash helper.
         home = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        own = subprocess.Popen([CHROME, "--headless=new", "--no-sandbox", "--remote-debugging-port=0", f"--user-data-dir={home.name}", "about:blank"],
+        own = subprocess.Popen([CHROME, "--headless=new", "--no-sandbox", "--hide-scrollbars", "--remote-debugging-port=0", f"--user-data-dir={home.name}", "about:blank"],
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "LEVAIN_TEST_BROWSER": home.name})
         self.addCleanup(end_helpers, home.name)
         self.addCleanup(own.wait)

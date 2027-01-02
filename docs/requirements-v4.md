@@ -149,8 +149,12 @@ the next bake two weeks later, so the sale is simply lost.
 - **AC10.11** Automatic deletion works without internet and after disconnecting, and keeps the same things as AC10.9.
 - **AC10.12** Deleted messages do not return at the next check, after connecting again, or after restoring an older book on the same computer. If the customer writes again, only the newer messages appear.
 - **AC10.13** Deleted text is really gone from the app's files, including the database's free space and write-ahead log.
-- **AC10.14** Disconnecting keeps chats by default, with deleting them as a separate choice.
-- **AC10.15** Connecting, changing the key, disconnecting, stopping setup and deleting messages work only on the computer running the app. On Railway only, a startup option that is off by default allows them from any device that can open the app through Tailscale. Requests from other websites are refused in both cases.
+- **AC10.14** Deleting the Facebook key keeps chats by default, with deleting them as a separate choice. It replaces Disconnect, and Stop setup once a key is saved.
+- **AC10.15** Connecting, checking, changing or deleting the key, stopping setup and deleting messages work only on the computer running the app. On Railway only, a startup option that is off by default allows them from any device that can open the app through Tailscale. Requests from other websites are refused in both cases.
+- **AC10.16** More > Facebook Page shows any key saved in this copy: connected, in setup, refused, or a key file whose details are missing. It shows the Page name, the date added and one status with the time of the last check. It never shows any part of the key or a Page ID.
+- **AC10.17** Only Facebook rejecting the key itself is called rejected. A refused permission, no internet, Facebook not responding and a request to slow down each have their own text.
+- **AC10.18** Deleting works without a check, without internet and during a check. It waits up to 30 seconds for a reply being sent; if the result stays unknown, Levain says so. If the key file cannot be removed, nothing else changes.
+- **AC10.19** The screens say that deleting does not cancel the key at Facebook. The steps for cancelling it at Meta (`at_meta` in `bakery/facebook_screens.py`) are marked as not tested.
 
 ---
 

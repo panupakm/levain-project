@@ -36,7 +36,7 @@ ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (CHAT + r"/saved/(\d{1,9})", B.saved_page, B.saved_post),
     (r"/facebook", B.settings_page, B.settings_post),
     (r"/facebook/setup/([1-5])", B.setup_page, B.setup_post),
-    (r"/facebook/disconnect", B.disconnect_page, B.disconnect_post),
+    (r"/facebook/(?:delete|disconnect)", B.key_delete_page, B.key_delete_post),  # disconnect: links from older versions
     (r"/facebook/stop", B.stop_page, B.stop_post),
     (A.AT, A.answers_page, A.answers_post),
     (A.AT + r"/setup/([1-4])", A.guide_page, A.guide_post),
@@ -221,7 +221,7 @@ def make_server(app, host, port):
             if app.anywhere:  # the visitor's address says nothing there, so a change must prove that it comes from the app's own page
                 local = method == "GET" or bool(self.headers.get("Origin"))  # one from another site is refused below
             if method == "GET" and path == "/facebook/state":
-                return self.reply(200, json.dumps({"v": app.fb.v}), "application/json")
+                return self.reply(200, json.dumps({"v": app.fb.v, "sending": bool(app.fb.posting)}), "application/json")
             if method == "GET" and path == "/facebook/online":
                 return self.reply(200, json.dumps({"ok": app.fb.online()}), "application/json")
             form = {}
@@ -254,7 +254,14 @@ def make_server(app, host, port):
                     app.fb.send(chat[1], form.get("text", ""), form.get("token", ""))
                     return self.reply(200, json.dumps(B.live(app, {"chat": chat[1], "token": form.get("token", "")}, local, sender)), "application/json")
                 query = dict(parse_qsl(urlsplit(self.path).query))
-                status, body, where = app.handle(method, path, form, query.get("edit") == "1", local, sender, query)
+                deleting = method == "POST" and local and path in ("/facebook/delete", "/facebook/disconnect")
+                if deleting:
+                    app.fb.hold()
+                try:
+                    status, body, where = app.handle(method, path, form, query.get("edit") == "1", local, sender, query)
+                finally:
+                    if deleting:
+                        app.fb.closing = False
             except Exception:
                 traceback.print_exc()
                 status, where = 500, None

@@ -56,6 +56,17 @@ def summary(con, o, lang):
             + ("" if wait else "\n\nหากมีข้อมูลผิด กรุณาแจ้งเราได้เลยค่ะ"))
 
 
+def at_meta(before):
+    """How to cancel the key at Facebook (K6, approved 2027-01-02). Before deleting there is a third step: afterwards Levain has no key to check."""
+    last = "<li>Come back here and press Check key, to see if Facebook still accepts it. After you delete the key, Levain cannot check it.</li>" if before else ""
+    return ("<p><strong>To cancel the key, remove the app you made at Meta</strong></p>"
+            "<p>Do this only if you need to, for example if someone else may have the key. Meta says it cancels every key made with the app. We have not tested it.</p>"
+            "<p><strong>Careful:</strong> this stops every Page connected through that app, and you cannot undo it yourself. To connect a Page again, you make a new app at Meta.</p>"
+            '<ol><li><a href="https://developers.facebook.com/apps" target="_blank" rel="noopener noreferrer">Open your apps at Meta</a>.</li>'
+            "<li>Beside your Levain app, press the three dots, then <strong>Remove App</strong>. Do not choose Archive App: it does not cancel keys.</li>"
+            f"{last}</ol>")
+
+
 # ---- small parts ----
 
 def warn(title, text="", more=""):
@@ -145,7 +156,7 @@ def need_chats(app):
 def set_menu(app, con):
     """What every page's menu says about Facebook."""
     s, moved = app.fb.state, app.fb.moved(con)
-    if moved or (s["ready"] and s["trouble"] == "expired"):
+    if moved or (s["ready"] and s["trouble"] in F.REFUSED):
         text = "Needs attention"
     elif s["ready"]:
         text = f"Connected to {s['page']['name']}"
@@ -164,6 +175,14 @@ def computer_card(text):
 
 # ---- connection ----
 
+def moment(t):
+    return f"{F.clock(t)} today" if F.local(t).date() == db.now().date() else F.stamp(t, True)
+
+
+def at(t):
+    return f"at {moment(t)}" if F.local(t).date() == db.now().date() else f"on {F.day(t)} at {F.clock(t)}"
+
+
 def slow_note(text):
     return note(f"<p><strong>Facebook asked us to slow down</strong></p><p>{text}</p>")
 
@@ -180,8 +199,12 @@ def connection(app, con, full=False):
         return warn("Your Page is not connected", "These are the chats you kept. New messages are not coming in.", connect)
     if fb.slow():
         return slow_note(f"New messages will be late, not lost. The app tries again by itself at about {F.clock(s['slow_until'])}. There is nothing you need to do. {last}")
-    if s["trouble"] == "expired":
-        return warn("Facebook orders are disconnected", f"Facebook no longer accepts the key, so new messages are not coming in. This can happen after a password or Page access change. {last}", connect)
+    if s["trouble"] in F.REFUSED:
+        asked = f"Last checked {moment(s['checked']['at'])}." if s["checked"] else ""
+        more = connect if app.local else "<p>To connect again, use the computer running Levain.</p>"
+        if s["trouble"] == "perm":
+            return warn("Facebook refused permission", f"New messages are not coming in. The key may still be valid, but it cannot read your Page's messages. {asked}", more)
+        return warn("Facebook rejected the key", f"New messages are not coming in. This can happen after a password or Page access change. {asked}", more)
     if s["trouble"] == "offline":
         return warn("No internet", f"New messages will appear when it is back. {last} Chats already here, and saving orders, still work.", again)
     if s["trouble"] == "fb":
@@ -207,7 +230,7 @@ def orders_card(app, con):
     """On Orders: an invitation, where setup stands, or a broken connection."""
     fb, s = app.fb, app.fb.state
     told = steer(app) + A.reminder(app, con)
-    if fb.moved(con) or (s["ready"] and s["trouble"] == "expired"):
+    if fb.moved(con) or (s["ready"] and s["trouble"] in F.REFUSED):
         return told + connection(app, con)
     if s["ready"]:
         return told
@@ -224,38 +247,124 @@ def orders_card(app, con):
 
 # ---- More > Facebook Page ----
 
-def settings_page(app, con, args, form, err):
-    fb, s = app.fb, app.fb.state
-    top = f"<h1>Facebook Page</h1>{steer(app)}{refused(err)}"
-    crumbs = [MORE, (HOME[0], None)]
-    if not s["ready"] and not fb.moved(con):
-        if s["started"]:
-            n = place(s)
-            body = f"<p>Setup is at step {n} of 5: {STEPS[n - 1]}.</p>" + acts(go(f"/facebook/setup/{n}", "Continue setup"), go("/facebook/stop", "Stop setup", "button quiet"))
-        else:
-            body = ("<p>Customers message your Page. The app shows those messages next to an order form, and you save each order.</p><ul><li>Levain sends a reply only when you press Send.</li>"
-                    "<li>Setup has five steps. You can stop and come back.</li><li>Meta, which runs Facebook, may have to approve it first. It approves only registered businesses, so setup may not be possible for every shop.</li></ul>"
-                    + acts(go("/facebook/setup/1", "Start setup")))
-        return page("Facebook Page", f"{top}{body}{questions_link()}", crumbs, "/facebook")
-    if s["ready"] and (not s["trouble"] or fb.slow()):
-        state = f'<div class="card"><p class="ok"><strong>Connected to {e(s["page"]["name"])}</strong></p><div id="fbconn">{connection(app, con, True)}</div></div>'
+KEY_IS = "<h2>Facebook key</h2><p>Levain uses this key to get your Page's messages and send your replies. The key itself is never shown.</p>"
+ONLY_HERE = '<p class="dim">This is only for this copy of Levain. Another copy has its own key, and shows it there.</p>'
+
+
+def same_place(app):
+    """Where backups may still hold the key."""
+    return "the server" if app.anywhere else "this computer"
+
+
+def key_names(app):
+    """The Page's name and the date the key was added, or that they are not known. Never the key or an id."""
+    s, known = app.fb.state, app.fb.key_state() != "orphan"
+    d = F.local(s["added"]) if known and s["added"] else None
+    return e(s["page"]["name"]) if known else "Page unknown", f"Added {d.day} {d:%B} {d.year}" if d else "Date not recorded"
+
+
+def key_status(app):
+    fb, c = app.fb, app.fb.state["checked"]
+    if fb.probe:
+        return '<p role="status">Checking…</p>'
+    if fb.slow():
+        return tell("Could not check: Facebook asked us to slow down", f"Levain tries again at about {F.clock(fb.state['slow_until'])}. This does not mean the key stopped working.")
+    if not c:
+        return "<p><strong>Not checked yet</strong></p>"
+    if c["kind"] == "ok":
+        return f'<p class="ok"><strong>Working</strong></p><p class="dim">Facebook accepted it {at(c["at"])}.</p>'
+    if c["kind"] == "rejected":
+        return warn("Facebook rejected this key", f"Levain cannot get messages or send replies. This can happen after a password or Page access change, or after the app is removed at Meta. Checked {at(c['at'])}.")
+    if c["kind"] == "perm":
+        return warn("Facebook refused permission", f"The key may still be valid, but it cannot read your Page's messages. Connect again, and agree to everything Facebook asks about messages. Checked {at(c['at'])}.")
+    title = {"offline": "Could not check: no internet", "slow": "Could not check: Facebook asked us to slow down"}.get(c["kind"], "Could not check: Facebook is not responding")
+    return tell(title, "This does not mean the key stopped working." + (f" Facebook last accepted it {at(c['ok'])}." if c["ok"] else ""))
+
+
+def tell(title, text):
+    return f'<div class="note"><p><strong>{title}</strong></p><p>{text}</p></div>'
+
+
+def check_button(label="Check key"):
+    """A form of its own that app.js sends without leaving the page, so that nothing chosen on it is lost."""
+    return f'<form class="one" method="post" action="/facebook" data-check><button name="do" value="checkkey" class="quiet">{label}</button></form>'
+
+
+def key_entry(app):
+    fb, s, state = app.fb, app.fb.state, app.fb.key_state()
+    name, added = key_names(app)
+    bad = s["checked"] and s["checked"]["kind"] in ("rejected", "perm") and not fb.probe and not fb.slow()
+    setup, lost = state == "setup", state == "orphan"
+    body = "<p>Levain found this key, but not its details. It is not using it. Delete it, then start setup again.</p>" if lost else ""
+    body += f'<div class="fbstate">{key_status(app)}</div>'
+    if setup:
+        body += f"<p>Setup is at step {place(s)} of 5: {STEPS[place(s) - 1]}.</p>"
+    again = "/facebook/setup/3" + ("?edit=1" if setup else "")
+    if app.local:
+        body += acts(go(f"/facebook/setup/{place(s)}", "Continue setup") if setup and not bad else "",
+                     go(again, "Connect again") if bad and not lost else "",
+                     check_button() if fb.checkable() and not fb.probe and not fb.slow() else "",
+                     go(again, "Connect again", "button quiet") if state == "on" and not bad else "",
+                     go("/facebook/delete", "Delete key", "button quiet"))
     else:
-        state = f'<div id="fbconn">{connection(app, con)}</div>'
+        body += '<p class="dim">To check or delete this key, use the computer running Levain.</p>'
+    return f'<div class="card fbkey"><h3>{name}</h3><p class="meta">{added}</p>{body}</div>'
+
+
+def no_key(app, con):
+    fb, s = app.fb, app.fb.state
+    kept = "<p>New messages are not coming in. The chats you kept are still under Orders, then Chats.</p>" if fb.chats else ""
+    if fb.moved(con):
+        buttons = ""  # the note above has the button
+    elif not app.local:
+        buttons = '<p class="dim">To connect your Page, use the computer running Levain.</p>'
+    elif s["cut"] or not s["started"]:
+        buttons = acts(go(f"/facebook/setup/{place(s) if s['started'] else 1}", "Connect again" if s["cut"] or fb.chats else "Start setup"),
+                       go("/facebook/stop", "Stop setup", "button quiet") if s["started"] else "")
+    else:
+        n = place(s)
+        kept += f"<p>Setup is at step {n} of 5: {STEPS[n - 1]}.</p>"
+        buttons = acts(go(f"/facebook/setup/{n}", "Continue setup"), go("/facebook/stop", "Stop setup", "button quiet"))
+    return f'<div class="card fbkey"><h3>No key saved</h3><p class="meta">This copy of Levain has no Facebook key.</p>{kept}{buttons}</div>'
+
+
+def deleted_note(app):
+    """After deleting. Kept until OK is pressed, so that loading the page again does not lose it."""
+    g = app.fb.state["gone"]
+    if not g or not app.local:
+        return ""
+    chats = {"kept": "Your chats are kept to read. ", "deleted": "Your chats were deleted from this copy too. "}.get(g["chats"], "")
+    after = (f"<p>Facebook rejected this key {at(g['rejected'])}, before you deleted it.</p>" if g["rejected"]
+             else f"<p>It may still work at Facebook. Other copies of Levain, or backups of {same_place(app)}, may still have it.</p>{at_meta(False)}")
+    unsure = warn("We do not know if your last reply was sent",
+                  f"Levain was sending a reply to {e(' and '.join(g['unsure']))} when you deleted the key. Look in Messenger before you send it again.") if g["unsure"] else ""
+    return (f'<div class="note" role="status"><p><strong>Key deleted from this copy of Levain</strong></p><p>{chats}Orders and customers stay.</p>'
+            f'{after}<p>{act("seen", "OK", "quiet")}</p></div>{unsure}')
+
+
+def settings_page(app, con, args, form, err):
+    fb, s, state = app.fb, app.fb.state, app.fb.key_state()
+    moved = fb.moved(con) and state == "none"
+    top = f"<h1>Facebook Page</h1>{steer(app)}{refused(err)}{deleted_note(app)}{connection(app, con) if moved else ''}"
+    top += f'{KEY_IS}<div id="fbkey">{no_key(app, con) if state == "none" else key_entry(app)}</div>{ONLY_HERE}'
+    crumbs, eye = [MORE, (HOME[0], None)], watch(app) if state != "none" else ""
+    if not s["ready"] and not moved:
+        new = "" if s["started"] or state != "none" else (
+            "<p>Customers message your Page. The app shows those messages next to an order form, and you save each order.</p><ul><li>Levain sends a reply only when you press Send.</li>"
+            "<li>Setup has five steps. You can stop and come back.</li><li>Meta, which runs Facebook, may have to approve it first. It approves only registered businesses, so setup may not be possible for every shop.</li></ul>")
+        return page("Facebook Page", f"{top}{new}{questions_link()}{eye}", crumbs, "/facebook")
     later = '<p class="dim">You can change this on the computer running the app.</p>'
     if app.local:
         phones = phone_switch(app, "Untick this to read chats only on this computer.")
-        link = acts(go("/facebook/setup/3", "Connect again", "button quiet"), go("/facebook/disconnect", "Disconnect", "button quiet") if s["ready"] else "")
     else:
         phones = f"<p>{'Shown on phones. Anyone on your Wi-Fi who opens the app can read them too.' if s['lan'] else 'Shown only on the computer.'}</p>{later}"
-        link = later
     n, day = s["auto"] or (0, "")
     last = f"{n} {'chat' if n == 1 else 'chats'} on {short(day)}" if n else "none yet"
-    return page("Facebook Page", f"""{top}{state}<h2>Chats on phones</h2>{phones}
+    return page("Facebook Page", f"""{top}<h2>Chats on phones</h2>{phones}
 <h2>Replies</h2><p>Levain sends a reply only when you press Send.</p>{questions_link()}
 <h2>Order form for customers</h2><p class="dim">Paste this into your Page's replies.</p>{template(app)}
 <h2>Old chats</h2><p>{RULE_90} If the customer writes again, or you move the chat to To do, the count stops.</p><p>To do chats are never deleted automatically. Orders, customers and everything on Facebook stay.</p>
-<p class="dim">Last automatic deletion: {last}.</p>
-<h2>Connection</h2>{link}{watch(app) if s["ready"] else ""}""", crumbs, "/facebook")
+<p class="dim">Last automatic deletion: {last}.</p>{eye}""", crumbs, "/facebook")
 
 
 def questions_link():
@@ -280,6 +389,10 @@ def settings_post(app, con, args, form):
         fb.set(tlang="th" if form.get("lang") == "th" else "en")
         return "/facebook"
     need_computer(app)
+    if do == "checkkey":
+        fb.check_key()
+    if do == "seen":
+        fb.set(gone=None)
     if do == "lan" and app.anywhere:
         raise NotAllowed("There is no such switch here: any device that can open the app can read the chats.")
     if do == "lan":
@@ -287,27 +400,50 @@ def settings_post(app, con, args, form):
     return "/facebook"
 
 
-def disconnect_page(app, con, args, form, err):
-    s, crumbs = app.fb.state, [MORE, HOME, ("Disconnect", None)]
+def check_result(app):
+    """On the delete page: what Facebook said to the latest press of Check key."""
+    fb, told = app.fb, app.fb.told
+    if fb.probe:
+        return "<p>Checking…</p>"
+    if fb.slow():
+        return tell("Could not check: Facebook asked us to slow down", f"Try again at about {F.clock(fb.state['slow_until'])}. You can still delete the key here.")
+    if not told or told[0] == "slow" or F.now() - told[1] > 600:
+        return ""
+    return {"ok": tell("Facebook still accepts this key", "If you already removed the app, that has not cancelled the key so far. You can check again, but only until you delete the key here."),
+            "rejected": '<p class="ok" role="status">Facebook rejects this key now. You can delete it here.</p>',
+            "perm": tell("Facebook refused permission", "This does not show that the key is cancelled. It may still be valid."),
+            "offline": tell("Could not check: no internet", "You can still delete the key here."),
+            "fb": tell("Could not check: Facebook is not responding", "You can still delete the key here.")}[told[0]]
+
+
+def key_delete_page(app, con, args, form, err):
+    fb, state, crumbs = app.fb, app.fb.key_state(), [MORE, HOME, ("Delete key", None)]
     if not app.local:
-        return page("Disconnect", "<h1>Continue on the computer</h1><p>You can disconnect only on the computer running the app.</p>", crumbs, "/facebook")
-    if not s["ready"]:
+        return page("Delete key", f"<h1>Use the computer</h1><p>You can delete the Facebook key only on the computer running Levain: More, then Facebook Page.</p>{acts(go('/facebook', 'Back', 'button quiet'))}", crumbs, "/facebook")
+    if state == "none":
         return settings_page(app, con, args, form, err)
-    on, off = f"on {host(app)}", f"from {host(app)}"
-    return page("Disconnect", f"""<h1>Disconnect {e(s["page"]["name"])}?</h1><ul><li>New messages stop coming in.</li><li>The key is deleted {off}. To reconnect, you make a new one at Meta.</li>
-<li>Orders and customers stay as they are.</li><li>Nothing changes on Facebook.</li></ul><form method="post"><fieldset class="pick"><legend>Chats already in the app</legend>
-<label><input type="radio" name="chats" value="keep" checked><span>Keep them {on} to read<small>{STILL_90} To do chats stay until you delete them.</small></span></label>
-<label><input type="radio" name="chats" value="delete"><span>Delete them {off}. Backups never contain messages, so no copy is left in the app. They stay in Messenger</span></label></fieldset>
-{acts("<button>Disconnect</button>", go("/facebook", "Stay connected", "button quiet"))}</form><p class="dim">To remove the app's access at Facebook too, delete the app you made at Meta.</p>""", crumbs, "/facebook")
+    name, added = key_names(app)
+    stops = "" if state == "orphan" else "<li>Levain stops getting messages and sending replies.</li>"
+    setup = "<li>Your place in setup is not kept.</li>" if state == "setup" else ""
+    said_ = check_result(app)
+    check = f'<p>{check_button("Check again" if said_ else "Check key")}</p>' if fb.checkable() and not fb.probe and not fb.slow() else ""
+    chats = "" if state != "on" or not fb.chats else f"""<fieldset class="pick"><legend>Chats already in this copy</legend>
+<label><input type="radio" name="chats" value="keep"{" checked" if form.get("chats") != "delete" else ""}><span>Keep them to read<small>{STILL_90} To do chats stay until you delete them.</small></span></label>
+<label><input type="radio" name="chats" value="delete"{" checked" if form.get("chats") == "delete" else ""}><span>Delete them too<small>They stay in Messenger. Levain's backups do not have them.</small></span></label></fieldset>"""
+    return page("Delete key", f"""<h1>Delete this Facebook key?</h1>{refused(err)}<p><strong>{name}</strong><br><span class="dim">{added}</span></p>
+<ul>{stops}<li>Orders and customers stay.</li>{setup}<li>To connect again, you need a new key from Meta.</li></ul>
+<section class="card cancel"><h2>This does not cancel the key at Facebook</h2><p>Deleting removes it from this copy of Levain only. It may still work at Facebook. Other copies of Levain, or backups of {same_place(app)}, may still have it.</p>{at_meta(True)}
+<div id="fbkey" aria-live="polite">{said_}{check}</div></section>
+<form id="delkey" method="post" action="/facebook/delete">{chats}<p id="delwait" role="status" hidden>Waiting for a reply that is being sent. Then Levain deletes the key.</p>
+{acts("<button>Delete key</button>", go("/facebook", "Keep the key", "button quiet"))}</form>{watch(app)}""", crumbs, "/facebook")
 
 
-def disconnect_post(app, con, args, form):
+def key_delete_post(app, con, args, form):
     need_computer(app)
-    s, delete = app.fb.state, form.get("chats") == "delete"
-    if s["ready"]:
-        name, gone = s["page"]["name"], f"Its chats were deleted from {host(app)}."
-        app.fb.disconnect(con, delete)
-        app.fb.flash = (f"{name} is disconnected. {gone if delete else 'Its chats are kept to read.'}", None)
+    try:
+        app.fb.delete_key(con, form.get("chats") == "delete")
+    except F.KeyStays:
+        raise BookError("The key was not deleted\nLevain could not remove it. Try again. If it fails again, restart Levain and delete the key then.") from None
     return "/facebook"
 
 
@@ -315,17 +451,20 @@ def stop_page(app, con, args, form, err):
     s, crumbs = app.fb.state, [MORE, HOME, ("Stop setup", None)]
     if not app.local:
         return page("Stop setup", "<h1>Continue on the computer</h1><p>You can stop setup only on the computer running the app.</p>", crumbs, "/facebook")
-    if s["ready"] or not s["started"]:
+    if app.fb.has_key():
+        return key_delete_page(app, con, args, form, err)
+    if not s["started"]:
         return settings_page(app, con, args, form, err)
-    key = f"The key is deleted from {host(app)}, and your" if app.fb.key() else "Your"
     return page("Stop setup", f"""<h1>Stop Facebook setup?</h1><ul><li>You keep adding orders by hand, as you do now.</li><li>Orders and customers stay as they are.</li>
-{f"<li>Chats you kept earlier stay, to read. {STILL_90}</li>" if app.fb.chats else ""}<li>{key} place in setup is not kept.</li>
+{f"<li>Chats you kept earlier stay, to read. {STILL_90}</li>" if app.fb.chats else ""}<li>Your place in setup is not kept.</li>
 <li>The setup card on Orders goes away. To start again, open More, then Facebook Page.</li></ul>{acts(act("stop", "Stop setup"), go(f"/facebook/setup/{place(s)}", "Go back to setup", "button quiet"))}
 <p class="dim">The app you made at Meta stays there until you delete it on Meta's page.</p>""", crumbs, "/facebook")
 
 
 def stop_post(app, con, args, form):
     need_computer(app)
+    if app.fb.has_key():  # an old page: there is one way to delete a key
+        return "/facebook/delete"
     if not app.fb.state["ready"]:
         app.fb.stop(con)
         app.fb.flash = ("Facebook setup is stopped. Add orders by hand, as before. To start again, open More, then Facebook Page.", None)
@@ -341,7 +480,7 @@ KEY_HELP = {
     "perm": ("This key cannot read your Page's messages.", "At Meta, generate the key again and agree to everything it asks about messages. Use an account that can answer the Page's messages."),
     "offline": ("No internet, so the key was not checked.", "Reconnect, then press Check key. What you pasted is still here."),
     "fb": ("Facebook is not responding.", "Your key may be fine. Wait a minute, then press Check key."),
-    "other": ("That key belongs to another Page, so it was not saved.", "At Meta, choose Generate beside the right Page and paste its key. To use a different Page, disconnect this one first."),
+    "other": ("That key belongs to another Page, so it was not saved.", "At Meta, choose Generate beside the right Page and paste its key. To use a different Page, delete this key first."),
     "nameless": ("The key works, but the app cannot tell which Page it is for.", "Send your Page a message from another Facebook account, then press Check key again.")}
 
 
@@ -366,10 +505,11 @@ def setup_page(app, con, args, form, err):
         return settings_page(app, con, args, form, err)
     if not again:
         n = min(n, place(s))
+    replaces = tell("The new key replaces the old one in Levain", "The old key may still work at Facebook.") if n == 3 and app.local and fb.has_key() and (again or app.edit) else ""
     body, told = (step_1, step_2, step_3, step_4, step_5)[n - 1](app), refused(err)
     if again:
         text = "Your orders and customers are here. You need a new key, then you choose which chats to bring in." if moved else "Your chats and orders stay. You only need a new key."
-        return page("Connect again", f'<h1>Connect again</h1><p class="dim">{text}</p>{told}{body}{acts(go("/facebook", "Cancel", "button quiet"))}', [MORE, HOME, ("Connect again", None)], "/facebook")
+        return page("Connect again", f'<h1>Connect again</h1><p class="dim">{text}</p>{told}{replaces}{body}{acts(go("/facebook", "Cancel", "button quiet"))}', [MORE, HOME, ("Connect again", None)], "/facebook")
     items = bar = ""
     for k, title in enumerate(STEPS, 1):
         past, here = k <= s["past"], k == n
@@ -381,7 +521,7 @@ def setup_page(app, con, args, form, err):
     items = f'<ol class="steplist">{items}</ol>'
     foot = acts(go(f"/facebook/setup/{n - 1}", "Back", "button quiet") if n > 1 else "", act("later", "Finish later", "quiet", f"/facebook/setup/{n}"))
     return page("Facebook setup", f"""<div class="wiz"><div class="wideonly"><p class="dim">Facebook setup</p>{items}</div><div><div class="narrow"><p class="dim">Facebook setup, step {n} of 5</p><ol class="prog" aria-hidden="true">{bar}</ol></div>
-<h1 data-focus>{STEPS[n - 1]}</h1>{told}{body}<div class="foot">{foot}</div><details class="narrow"><summary>All five steps</summary>{items}</details></div></div>""", [MORE, HOME, ("Setup", None)], "/facebook")
+<h1 data-focus>{STEPS[n - 1]}</h1>{told}{replaces}{body}<div class="foot">{foot}</div><details class="narrow"><summary>All five steps</summary>{items}</details></div></div>""", [MORE, HOME, ("Setup", None)], "/facebook")
 
 
 def tick(name, text, small="", on=False, value="1", kind="checkbox"):
@@ -442,7 +582,8 @@ def trouble_line(app):
     if app.fb.slow():
         return slow_note(f"The app tries again by itself at about {F.clock(s['slow_until'])}. You can leave this page.")
     title, text = {"offline": ("No internet", "Connect this computer. The app keeps trying."), "fb": ("Facebook is not responding", "The app keeps trying."),
-                   "expired": ("Facebook no longer accepts the key", "Go back to step 3 and use a different key.")}.get(s["trouble"], ("", ""))
+                   "expired": ("Facebook no longer accepts the key", "Go back to step 3 and use a different key."),
+                   "perm": ("Facebook refused permission", "The key may still be valid, but it cannot read your Page's messages. Go back to step 3, make a new key, and agree to everything Facebook asks about messages.")}.get(s["trouble"], ("", ""))
     return warn(title, text) if title else ""
 
 
@@ -568,7 +709,7 @@ def setup_post(app, con, args, form):
         was = s["ready"]
         fb.accept(con, form.get("page", ""))
         if was:
-            fb.flash = (f"Connected to {fb.state['page']['name']} again.", None)
+            fb.flash = ("New key saved.", None)
             return "/facebook"
         return f"/facebook/setup/{place(fb.state)}"
     if s["ready"]:
@@ -876,7 +1017,7 @@ def outcome(app, c, token):
     if (c.get("last") or {}).get("token") == token:
         return "ok", f'<p class="ok" role="status">Sent at {F.clock(c["last"]["at"])}.</p>'
     o = c.get("out")
-    if not o or o["state"] == "slow" and o.get("until", 0) <= F.now() or o["state"] == "key" and app.fb.state["ready"] and app.fb.state["trouble"] != "expired" or o["state"] == "meta" and not app.fb.state["no_send"]:
+    if not o or o["state"] == "slow" and o.get("until", 0) <= F.now() or o["state"] == "key" and app.fb.state["ready"] and app.fb.state["trouble"] != "expired" or o["state"] == "perm" and app.fb.state["trouble"] != "perm" or o["state"] == "off" and app.fb.state["ready"] or o["state"] == "meta" and not app.fb.state["no_send"]:
         return "", ""
     here = "Your text is still here."
     say = {"sending": ("", ""),
@@ -886,11 +1027,14 @@ def outcome(app, c, token):
            "person": ("Not sent: Facebook cannot reach this person now", f"They may have blocked the Page or closed their account. {here}"),
            "slow": ("Not sent: Facebook asked us to slow down", f"{here} Try again at about {F.clock(o.get('until') or F.now())}."),
            "key": ("Not sent: Facebook no longer accepts the key", f"{here} Connect again, then press Send."),
+           "perm": ("Not sent: Facebook refused permission", f"{here} Connect again, and agree to everything Facebook asks about messages. Then press Send."),
+           "off": ("Not sent: your Page is not connected", f"{here} Copy it, then send it in Messenger."),
+           "left": ("We do not know if this was sent", "Look in Messenger before you send it again."),
            "net": ("Not sent: no internet", f"{here} Press Send when the internet is back."),
            "late": ("Not sent: Facebook's 24-hour limit has passed", here),
            "long": (f"Not sent: longer than {F.LONGEST:,} characters", f"{here} Make it shorter, or send it in two parts."),
            "other": ("Not sent: Facebook refused this message", f"{here} Change it and try again, or copy it and send it in Messenger.")}[o["state"]]
-    more = f"<p>{go('/facebook/setup/3', 'Connect again', 'button quiet')}</p>" if o["state"] == "key" else ""
+    more = f"<p>{go('/facebook/setup/3', 'Connect again', 'button quiet')}</p>" if o["state"] in ("key", "perm") and app.local else ""
     return o["state"], warn(say[0], say[1], more) if say[0] else ""
 
 
@@ -906,9 +1050,11 @@ def reply_state(app, c, token):
     inbox = out(INBOX, "Open Messenger")
     if state in ("sending", "unknown"):
         buttons = send("Sending…" if state == "sending" else "Checking…", off=True)
+    elif how != "send" and state == "left":  # the reply may have arrived, so looking comes before copying
+        buttons = f'{inbox}<button type="button" id="copyreply" class="quiet">Copy reply</button>'
     elif how != "send" or state in ("meta", "other"):
         buttons = f'<button type="button" id="copyreply">Copy reply</button>{inbox}'
-    elif state == "lost":
+    elif state in ("lost", "left"):
         buttons = inbox + send("Send again", "quiet")
     else:
         buttons = send("Send") + (inbox if state == "person" else "")

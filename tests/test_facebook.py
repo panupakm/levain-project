@@ -94,8 +94,12 @@ class Facebook(WebBase):
         self.key()
         self.post("/facebook/setup/3", do="yes")
         self.assertTrue(self.fb.key())
-        self.assertIn("Facebook setup is stopped", self.post("/facebook/stop", do="stop")[1])
+        self.assertIn("Delete this Facebook key?", self.post("/facebook/stop", do="stop")[1])  # one way to delete a key
+        self.assertTrue(self.fb.key())
+        self.post("/facebook/delete")
         self.assertEqual(self.fb.key(), "")
+        self.post("/facebook/setup/1", do="later")
+        self.assertIn("Facebook setup is stopped", self.post("/facebook/stop", do="stop")[1])
         self.assertNotIn("Get orders from your", self.req("/orders")[1])
         self.assertIn("Start setup", self.req("/facebook")[1])
 
@@ -303,23 +307,23 @@ class Facebook(WebBase):
 
     def test_ac10_6_trouble_is_named_and_the_rest_works(self):
         self.connect()
-        for kind, text in (("offline", "No internet"), ("fb", "Facebook is not responding"), ("rejected", "Facebook orders are disconnected")):
+        for kind, text in (("offline", "No internet"), ("fb", "Facebook is not responding"), ("rejected", "Facebook rejected the key"), ("perm", "Facebook refused permission")):
             self.face.fail = F.Trouble(kind)
             self.later(hours=1)
             self.fb.tick()
             self.assertIn(text, self.req("/chats")[1])
             self.assertIn(SECRET, self.req(self.url())[1])
             self.assertEqual(self.req("/orders")[0], 200)
-        self.assertIn("Facebook orders are disconnected", self.req("/orders")[1])
+        self.assertIn("Facebook refused permission", self.req("/orders")[1])
         calls = len(self.face.calls)
         self.later(minutes=10)
         self.fb.tick()
         self.assertEqual(len(self.face.calls), calls)
         self.face.fail = None
         self.assertEqual(self.key(), {"ok": True})
-        self.assertIn("again.", self.post("/facebook/setup/3", do="yes")[1])
+        self.assertIn("New key saved.", self.post("/facebook/setup/3", do="yes")[1])
         self.fb.tick()
-        self.assertNotIn("disconnected", self.req("/chats")[1])
+        self.assertNotIn("Facebook refused permission", self.req("/chats")[1])
 
     def test_slow_down_waits_longer_each_time(self):
         self.connect()
@@ -515,13 +519,15 @@ class Facebook(WebBase):
         self.assertEqual(self.lan(self.url(), {"do": "done"})[0], 403)
         self.assertEqual(self.lan("/orders")[0], 200)
         self.assertIn(SECRET, self.req(self.url())[1])
+        self.assertIn("To check or delete this key, use the computer running Levain.", self.lan("/facebook")[1])
+        self.assertNotRegex(self.lan("/facebook")[1], "/facebook/(delete|disconnect)|checkkey|Delete key<|Connect again")
 
     def test_protected_actions_need_this_computer(self):
         self.connect()
         last = self.fb.chats[F.slug("c1")]["msgs"][-1]["id"]
         for headers in ({"Host": "192.168.1.5"}, {"Host": "100.64.0.9:8020"}, {"X-Forwarded-For": "127.0.0.1"}):
             for path, form in (("/facebook/key", {"key": KEY}), ("/facebook/setup/3", {"do": "yes"}), ("/facebook/setup/4", {"do": "start"}), ("/facebook/setup/5", {"do": "finish"}),
-                               ("/facebook/disconnect", {"chats": "delete"}), ("/facebook/stop", {}), ("/facebook", {"do": "lan"}), (self.url() + "/delete", {"upto": last})):
+                               ("/facebook/disconnect", {"chats": "delete"}), ("/facebook/stop", {}), ("/facebook", {"do": "lan"}), ("/facebook/delete", {"chats": "delete"}), ("/facebook", {"do": "checkkey"}), ("/facebook", {"do": "seen"}), (self.url() + "/delete", {"upto": last})):
                 self.assertEqual(self.req(path, form, **headers)[0], 403, (path, headers))
         self.assertTrue(self.fb.key() and self.fb.chats and self.fb.state["lan"])
         for client, host, ok in (("127.0.0.1", "localhost:8020", True), ("127.0.0.1", "127.0.0.1", True), ("::1", "[::1]:8020", True), ("192.168.1.9", "localhost", False),
@@ -675,7 +681,8 @@ class Facebook(WebBase):
         self.assertEqual(self.fb.key(), "")
         self.assertIn("Your Page is not connected", self.req("/chats")[1])
         self.assertIn(SECRET, self.req(self.url())[1])
-        self.assertIn("step 3 of 5", self.req("/facebook")[1])
+        self.assertIn("step 3 of 5", self.req("/orders")[1])
+        self.assertIn('/facebook/setup/3">Connect again', self.req("/facebook")[1])
         calls = len(self.face.calls)
         self.later(hours=1)
         self.fb.tick()
@@ -764,7 +771,7 @@ class Facebook(WebBase):
             for headers in (here, {**here, "Origin": "http://evil.example"}, {"Host": "levain.example", "Origin": "http://levain.example"}):
                 self.assertEqual(self.req(path, form, **headers)[0], 403, (path, headers))
         self.assertTrue(self.fb.chats and self.fb.key())
-        for path in ("/facebook", "/facebook/setup/3", "/facebook/disconnect", "/chats", self.url(), self.url() + "/delete", "/facebook/setup/5"):
+        for path in ("/facebook", "/facebook/setup/3", "/facebook/delete", "/facebook/disconnect", "/chats", self.url(), self.url() + "/delete", "/facebook/setup/5"):
             html = self.req(path, **here)[1]
             self.assertNotRegex(html, "on the computer|[Tt]his computer|Wi-Fi", path)
         self.assertEqual(self.req("/facebook/key", {"key": KEY}, **ok)[0], 200)

@@ -167,7 +167,7 @@ class FacebookLayout(test_facebook.Facebook):
         self.page.get_by_text("Saved. Chats are hidden on phones.").wait_for()
         self.assertFalse(self.fb.state["lan"])
         self.fits("settings")
-        for name, path in (("disconnect", "/facebook/disconnect"), ("more", "/more"), ("backup", "/backup")):
+        for name, path in (("delete", "/facebook/delete"), ("more", "/more"), ("backup", "/backup")):
             self.go(path)
             if name != "backup":
                 self.fits(name)
@@ -186,5 +186,6 @@ class FacebookLayout(test_facebook.Facebook):
             self.fb.set(t=t, applied="2027-01-10")
             self.go("/facebook/setup/4")
             self.fits("step4-" + t)
+        (self.fb.dir / "key.txt").unlink()
         self.go("/facebook/stop")
         self.fits("stop")

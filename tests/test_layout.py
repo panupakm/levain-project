@@ -1,7 +1,9 @@
 """Real browser checks at phone sizes. Skipped without Playwright and Chromium:
 uv run --with playwright python3 -m unittest tests.test_layout"""
 import datetime
+import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -20,6 +22,16 @@ BOX = """q => { const e = document.querySelector(q); if (!e || e.hidden) return 
   const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom] }"""
 
 
+def end_helpers(mark):
+    """Chromium's crash helper outlives its browser and would pile up. End only those started with this test's own mark (Linux)."""
+    for x in Path("/proc").glob("[0-9]*/environ"):
+        try:
+            if f"LEVAIN_TEST_BROWSER={mark}".encode() in x.read_bytes().split(b"\0"):
+                os.kill(int(x.parent.name), signal.SIGKILL)
+        except OSError:  # gone already, or not ours to read
+            pass
+
+
 @unittest.skipUnless(sync_playwright and CHROME, "needs Playwright and Chromium")
 class Layout(test_now.Now):
     for _n in [n for n in dir(test_now.Now) if n.startswith("test_")]:
@@ -34,8 +46,9 @@ class Layout(test_now.Now):
         # Our own Chromium process: Playwright's close() can wait forever for its crash helper.
         home = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        own = subprocess.Popen([CHROME, "--headless=new", "--no-sandbox", "--remote-debugging-port=0", f"--user-data-dir={home.name}", "about:blank"],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        own = subprocess.Popen([CHROME, "--headless=new", "--no-sandbox", *(["--hide-scrollbars"] if os.environ.get("FB_SHOTS") else []), "--remote-debugging-port=0", f"--user-data-dir={home.name}", "about:blank"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "LEVAIN_TEST_BROWSER": home.name})
+        self.addCleanup(end_helpers, home.name)
         self.addCleanup(own.wait)
         self.addCleanup(own.kill)
         port = Path(home.name) / "DevToolsActivePort"

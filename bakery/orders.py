@@ -84,6 +84,19 @@ def matches(con, form, but=None):
     return sorted(out, key=lambda m: not m[2])
 
 
+def add_nickname(con, cid, text):
+    """A person keeps the nickname they have. A different one goes into the notes."""
+    c, new = customer(con, cid), clean(text or "")
+    if not new or new.casefold() == (c["nickname"] or "").casefold():
+        return
+    if not c["nickname"]:
+        con.execute("UPDATE customer SET nickname=? WHERE id=?", (new, cid))
+        return
+    line, notes = f"Also called {new}", c["notes"] or ""
+    if line.casefold() not in [x.strip().casefold() for x in notes.splitlines()]:
+        con.execute("UPDATE customer SET notes=? WHERE id=?", (f"{notes}\n{line}".strip(), cid))
+
+
 def add_contact(con, cid, kind, text):
     value = tidy(kind, text)
     if not value or value.casefold() in [r["value"].casefold() for r in contacts(con, cid)[kind]]:
@@ -124,6 +137,7 @@ def add_customer(con, form):
         if found and (found[0][2] or form.get("different") != "1"):
             raise BookError("This may be someone you already have. Choose below.")
         cid = con.execute("INSERT INTO customer (name, created_at) VALUES (?,?)", (name, db.now().isoformat())).lastrowid
+    add_nickname(con, cid, form.get("nickname", ""))
     for k in CONTACTS:
         add_contact(con, cid, k, form.get(k, ""))
     add_address(con, cid, form.get("address", ""))
@@ -134,7 +148,8 @@ def save_customer(con, cid, form):
     name = clean(form.get("name", ""))
     if not name:
         raise BookError("Enter the customer's name.")
-    con.execute("UPDATE customer SET name=?, notes=? WHERE id=?", (name, form.get("notes", "").strip() or None, cid))
+    nickname = clean(form.get("nickname", customer(con, cid)["nickname"] or ""))  # a page opened before the upgrade has no such box
+    con.execute("UPDATE customer SET name=?, nickname=?, notes=? WHERE id=?", (name, nickname or None, form.get("notes", "").strip() or None, cid))
     for kind, rows in contacts(con, cid).items():
         for r in rows:
             new = tidy(kind, form.get(f"k_{r['id']}", r["value"]))
@@ -169,6 +184,7 @@ def merge(con, keep, drop):
     con.execute("UPDATE customer_address SET active=0 WHERE customer_id=?", (drop,))
     notes = "\n".join(x for x in (a["notes"], b["notes"], f"Also recorded as {b['name']}" if b["name"] != a["name"] else "") if x)
     con.execute("UPDATE customer SET notes=? WHERE id=?", (notes or None, keep))
+    add_nickname(con, keep, b["nickname"])
     con.execute("UPDATE customer SET merged_into=? WHERE id=? OR merged_into=?", (keep, drop, drop))
 
 

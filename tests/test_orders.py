@@ -348,7 +348,7 @@ class Screens(WebBase):
         self.req("/customers/new", {"name": "Ploy", "phone": "081 234 5678", "line": "ploy.s", "facebook": "P Sukjai"})
         for path in ("/customers", "/orders/new"):
             html = self.req(path)[1]
-            self.assertIn("Search by name, phone, LINE or Facebook name", html)
+            self.assertIn("Search by name, nickname, phone, LINE or Facebook name", html)
             self.assertIn('data-text="Ploy\n0812345678\nploy.s\nP Sukjai"', html)
 
     def test_prices_and_fees_on_screen(self):

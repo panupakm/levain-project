@@ -3,7 +3,7 @@ from datetime import datetime
 
 from . import orders as O, packing as K
 from .db import STYLE_NAME
-from .order_screens import GROUPS, area, field, get_customer, pay
+from .order_screens import GROUPS, area, field, get_customer, pay, with_nickname
 from .screens import NotFound, crumbs_for, e, flag, get_cycle, page, saved_form
 
 TITLES = {"pickup": "Pick up at home", "dropoff": "Delivery at location", "bike": "Bike delivery", "carrier": "Carriers"}
@@ -36,7 +36,7 @@ def sheet_row(con, cid, o):
     check = '<br><span class="tag">Changed after packing. Check the loaves and print new labels.</span>' if o["recheck"] and not o["packed_at"] else ""
     note = f'<br><em>{e(o["notes"])}</em>' if o["notes"] else ""
     cls = ' class="done"' if o["sent_at"] else ""
-    return (f'<tr id="o{o["id"]}" data-order="{o["id"]}"{cls}><td><a href="/orders/{o["id"]}">#{o["id"]} {e(c["name"])}</a><br>{e(main_phone(con, c)) or "No phone number"}{check}'
+    return (f'<tr id="o{o["id"]}" data-order="{o["id"]}"{cls}><td><a href="/orders/{o["id"]}">#{o["id"]} {e(with_nickname(c))}</a><br>{e(main_phone(con, c)) or "No phone number"}{check}'
             f'<td>{"<br>".join(f"{q} {e(STYLE_NAME[s])}" for s, q in items.items())}<br><strong>{n} {"loaf" if n == 1 else "loaves"}</strong>'
             f'<td><strong>{e(O.DELIVERY[how])}</strong>, {O.d_text(o["delivery_date"])}<div class="text">{e(o["address"] or "")}</div>{note}{track}<div class="noprint prints">{links}</div>'
             f'<td class="pay">{pay(con, o)}'

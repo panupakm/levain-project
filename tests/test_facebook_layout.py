@@ -39,6 +39,9 @@ class FacebookLayout(test_facebook.Facebook):
             self.page.wait_for_timeout(80)
             with self.subTest(name=name, w=w, text=text):
                 self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), w)
+                cut = self.page.evaluate("""() => [...document.querySelectorAll("main .card, main .note, main .flag, main p, main button, main a.button, main textarea, main input")]
+                    .filter(x => x.offsetParent && x.getBoundingClientRect().width > 1 && !x.closest("dialog, .scroll") && x.getBoundingClientRect().right > document.documentElement.clientWidth + .5).map(x => x.className + x.textContent.slice(0, 40))""")
+                self.assertEqual(cut, [], "past the right edge")
                 small = self.page.evaluate("""() => [...document.querySelectorAll("main button, main a.button, main summary, main .tickrow, main .chats a, main .steplist a")]
                     .filter(x => x.offsetParent && x.getBoundingClientRect().height < 47.5).map(x => x.textContent + x.getBoundingClientRect().height)""")
                 self.assertEqual(small, [])

@@ -511,6 +511,7 @@ class Facebook(WebBase):
         self.assertFalse(self.fb.state["lan"])
         self.assertEqual(self.on_phone(self.url(), {"do": "done"})[0], 200)
         self.assertIn("To change this, use the computer running Levain.", self.on_phone("/facebook")[1])
+        self.assertNotIn("open <a href=\"/phone\">Phone", self.on_phone("/facebook")[1])  # already on it
         self.assertNotIn("/facebook/disconnect", self.on_phone("/facebook")[1])
 
     def test_protected_actions_need_this_computer(self):

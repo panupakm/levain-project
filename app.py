@@ -23,7 +23,8 @@ Levain didn't open, or need to sign in another browser?
 Press Return here.
 To stop Levain, press Ctrl+C."""
 RESTARTED = """
-Levain is running again. Browsers that were signed in still are.
+Levain has restarted. Browsers that were signed in stay signed in.
+Phones need the PIN again.
 To sign in another browser, press Return here.
 To stop Levain, press Ctrl+C."""
 NO_WIFI = """

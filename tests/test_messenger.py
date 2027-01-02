@@ -198,6 +198,7 @@ class Messenger(test_facebook.Facebook):
         self.assertNotIn("Order #1", html)
         self.assertIn(">first<", html)
         self.assertEqual(html.count("Which order?"), 0)
+        self.assertIn(">Move these messages</", html)  # no heading above them, so the button says what it moves
         self.order_("2027-01-30")
         self.assertNotIn(self.where()["first"], (2, 3))  # not moved to another order
         self.post(self.url(), do="add", name="Ann")
@@ -330,6 +331,33 @@ class Messenger(test_facebook.Facebook):
         self.assertEqual(self.chat()["draft"], "bad text")
         self.face.answer = None
         self.assertEqual(self.send("better text", "t4")["state"], "ok")
+
+    def test_open_messenger_shows_once(self):
+        self.connect()
+        for kind in (None, "other", "person", "late", "perm"):
+            if kind:
+                self.face.answer = F.Trouble(kind)
+                self.send("text", kind)
+            html = self.req(self.url())[1]
+            shown = html.count(">Open Messenger ") - html.count('id="inbox" hidden')
+            self.assertEqual(shown, 1, kind)
+
+    def test_a_summary_sent_on_an_earlier_day(self):
+        self.connect()
+        self.order_()
+        saved = self.url() + "/saved/1"
+        self.assertIn("Nothing has been sent yet.", self.req(saved)[1])
+        self.assertEqual(self.send("Order #1\nCountry loaf x 1")["state"], "ok")
+        at = self.time
+        self.assertIn(f"You already sent a summary of this order at {at:%H:%M}. Pressing Send sends another one.", self.req(saved)[1])
+        self.later(hours=20)
+        self.assertNotEqual(self.time.date(), at.date())
+        self.says("Thank you")
+        self.assertRegex(self.req(saved)[1], rf"You already sent a summary of this order on [^<]*\b{at.day}\b[^<]* at {at:%H:%M}\. Pressing Send sends another one\.")
+        self.later(hours=25)  # Send is not offered now, so the page does not speak of pressing it
+        html = self.req(saved)[1]
+        self.assertIn("You already sent a summary of this order on ", html)
+        self.assertNotIn("Pressing Send", html)
 
     def test_facebook_ends_the_24_hours_first(self):
         self.connect()

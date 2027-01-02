@@ -140,6 +140,8 @@ class LockLayout(test_messenger.Messenger):
         p.context.clear_cookies()
         p.locator("main form button:not([type=button]):visible").first.click()
         p.get_by_text("Not saved: this browser is not signed in").wait_for()
+        self.assertEqual(p.locator("#signedout p").inner_text(), "Open Levain in a new tab to see how to sign in. Then come back to this tab and save again.")
+        self.new_tab("#signedout a")
         self.fits("lock-not-saved")
         other = self.tab(p.context)
         other.goto(link)
@@ -160,8 +162,42 @@ class LockLayout(test_messenger.Messenger):
         p.context.clear_cookies()
         self.press("Send")
         p.get_by_text("Not sent: this browser is not signed in.").wait_for()
+        self.assertEqual(p.locator("#rerr").inner_text(), "Not sent: this browser is not signed in. Open Levain in a new tab to sign in, then come back and press Send.")
+        self.new_tab("#rerr a")
+        self.fits("lock-not-sent")
         self.assertEqual(p.locator("#box").input_value(), "Yes, after 5 is fine.")
         self.assertEqual(self.face.sent, [])
+
+    def new_tab(self, link):
+        """The link opens a tab that says how to sign in, and leaves this one alone."""
+        p, before = self.page, self.page.url
+        with p.context.expect_page() as got:
+            p.locator(link).click()
+        got.value.get_by_text("How to sign in").wait_for()
+        got.value.close()
+        self.assertEqual(p.url, before)
+
+    def test_done_while_signed_out_before_the_dough_day(self):
+        from tests.test_now import URL
+        self.req("/", {"bake_date": "2027-01-16"})
+        self.req("/cycle/1", {"mix_start": "18:00", "s1": "country", "n1": "8"})
+        p = self.tab()
+        p.goto(self.app.access.new_link(self.srv.server_port))
+        p.goto(self.base + URL)
+        p.locator("#job .go").wait_for()
+        p.context.clear_cookies()
+        p.wait_for_timeout(800)
+        p.locator("#job .go").click()
+        oops = p.locator("#job .oops")
+        oops.wait_for()
+        self.assertRegex(oops.inner_text(), r"^Not saved\. This browser is not signed in\. Open Levain in a new tab to sign in\. You pressed Done at ([01]\d|2[0-3]):[0-5]\d\. Press it again")
+        self.new_tab(".oops a")
+        self.fits("lock-done-signed-out")
+        p.locator("#job .alt").click()
+        self.assertRegex(p.locator("#dv").input_value(), r"^([01]\d|2[0-3]):[0-5]\d$")
+        p.locator("dialog").get_by_role("button", name="Save").click()
+        p.locator("dialog .err a").wait_for()
+        self.assertEqual(p.locator("dialog .err").inner_text(), "Not saved. This browser is not signed in. Open Levain in a new tab to sign in.")
 
     def test_set_up_the_phone(self):
         """Both sides of the guide, from the notice to the first unlock."""

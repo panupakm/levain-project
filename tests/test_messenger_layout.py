@@ -119,6 +119,7 @@ class MessengerLayout(test_messenger.Messenger):
             p.locator("#send").click()
             p.locator("#rnote .flag").wait_for()
             self.assertEqual(p.input_value("#box"), "Yes, after 5 is fine.")
+            self.assertEqual(p.get_by_role("link", name="Open Messenger").count(), 1, kind)
             self.fits("r11-refused-" + kind)
             self.fb.set(slow_until=0, trouble=None, no_send=False)
             self.chat()["out"] = None
@@ -147,6 +148,30 @@ class MessengerLayout(test_messenger.Messenger):
         p.get_by_text("Copied. Now paste it in Messenger.").wait_for()
         self.fits("r11-copy")
         self.assertEqual(len([t for _, t in self.face.sent]), 8)
+
+    def test_shop_replied_in_messenger(self):
+        p = self.page
+        self.connect()
+        self.go(self.url())
+        p.fill("#box", "Yes, after 5 is fine.")
+        p.evaluate("lookSoon()")
+        p.wait_for_timeout(600)
+        self.says("We open at 9.", me=True)
+        p.evaluate("lookSoon()")
+        p.get_by_text("Your shop replied in Messenger at").wait_for()
+        p.get_by_text("Read that reply first.").wait_for()
+        self.assertEqual(p.input_value("#box"), "Yes, after 5 is fine.")
+        self.assertEqual(self.face.sent, [])
+        self.fits("r11-shop-replied")
+
+    def test_move_messages_of_a_cancelled_order(self):
+        p = self.page
+        self.two_orders()
+        self.post("/orders/1", cancel="1")
+        self.go(self.url())
+        p.get_by_role("button", name="Move these messages", exact=True).first.click()
+        p.locator(".grp form:visible").first.wait_for()
+        self.fits("r11-move-cancelled")
 
     def test_summary_and_phone(self):
         p = self.page

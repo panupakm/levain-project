@@ -243,7 +243,12 @@ class Lock(test_messenger.Messenger):
         self.assertEqual(go(4, p1=PIN, p2=PIN)[2]["Location"], "/phone/setup/4?saved=1")
         self.assertIn("unlock with your PIN", self.ask("pc", "GET", "/phone/setup/4?saved=1", self.mine)[1])
         self.app.access.address = None
-        self.assertIn("does not know its private address", self.ask("pc", "GET", "/phone", self.mine)[1])
+        self.assertIn("does not have its private address", self.ask("pc", "GET", "/phone", self.mine)[1])
+        self.app.access.set(step=3)
+        html = self.ask("pc", "GET", "/phone/setup/3", self.mine)[1]
+        self.assertIn("Follow step 2 of the setup, then start Levain again.", html)
+        self.assertNotIn(">Continue<", html)  # there is no address to open
+        self.assertIn(">Finish later<", html)
 
     # ---- the phone ----
 

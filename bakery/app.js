@@ -61,7 +61,13 @@ function lockRows() {
 // Why the app did not save. 401: this browser is no longer signed in, or this phone is locked and lock.js says so.
 function whyNot(res, page) {
   const said = page.querySelector(".flag[role=alert]")?.textContent;
-  return res.status !== 401 ? said || "Reload the page and try again." : document.getElementById("gate") ? "" : "This browser is not signed in.";
+  return res.status !== 401 ? said || "Reload the page and try again." : document.getElementById("gate") ? "" : `This browser is not signed in. ${NEWTAB} to sign in.`;
+}
+const NEWTAB = "Open Levain in a new tab";
+function tell(el, text) {  // as textContent, with those words as a link
+  const [before, ...after] = text.split(NEWTAB), a = document.createElement("a");
+  a.href = "/"; a.target = "_blank"; a.rel = "noopener"; a.textContent = NEWTAB;
+  el.replaceChildren(before, ...(after.length ? [a, after.join(NEWTAB)] : []));
 }
 let queue = Promise.resolve();
 function saveRow(tr, what) {
@@ -105,7 +111,7 @@ function saveRow(tr, what) {
     const now = document.getElementById(tr.id);
     now.querySelector("[data-failed]")?.remove();
     const msg = document.createElement("small"), again = document.createElement("button");
-    msg.className = "tag"; msg.dataset.failed = "1"; msg.setAttribute("role", "alert"); msg.textContent = problem + " ";
+    msg.className = "tag"; msg.dataset.failed = "1"; msg.setAttribute("role", "alert"); tell(msg, problem + " ");
     again.className = "quiet"; again.type = "button"; again.textContent = "Try again";
     again.onclick = () => saveRow(now, what);
     msg.append(again);
@@ -117,7 +123,10 @@ document.addEventListener("change", e => {
   if (what) saveRow(e.target.closest("tr"), what);
 });
 // Now tab: one job. The next job appears only after the app confirms that this one is saved.
-const hhmm = m => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const hhmm = t => {  // minutes from midnight of the dough day; below 0 is a day before it
+  const m = (t % 1440 + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+};
 const mins = n => n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${n % 60} min` : ""}`;
 const nowMin = () => Math.floor((Date.now() - document.querySelector("[data-base]").dataset.base) / 60000);
 let busy = false, calm = 0, pressed = null;
@@ -188,7 +197,7 @@ async function finish(b) {
   busy = false;
   if (!problem) return saved(key, name, set);
   b.textContent = "Done";
-  oops.textContent = `${problem} You pressed Done at ${hhmm(pressed.at)}. Press it again, or use “Finished at another time”.`;
+  tell(oops, `${problem} You pressed Done at ${hhmm(pressed.at)}. Press it again, or use “Finished at another time”.`);
   oops.hidden = false;
 }
 
@@ -268,7 +277,7 @@ function askTime() {
   for (const back of [0, 5, 10, 15]) {
     const q = document.createElement("button");
     q.type = "button"; q.className = "quiet"; q.textContent = back ? `−${back} min` : "Now";
-    q.onclick = () => { v.value = hhmm((nowMin() - back + 1440) % 1440); err.textContent = ""; };
+    q.onclick = () => { v.value = hhmm(nowMin() - back); err.textContent = ""; };
     dlg.querySelector(".quick").append(q);
   }
   v.oninput = () => { err.textContent = ""; };
@@ -281,7 +290,7 @@ function askTime() {
     busy = save.disabled = true;
     const {set, problem} = await send({task: key, what: "actual", actual: v.value});
     busy = save.disabled = false;
-    if (problem) { err.textContent = problem; return; }
+    if (problem) { tell(err, problem); return; }
     dlg.close();
     saved(key, short, set);
   };
@@ -558,7 +567,7 @@ function showReply(r) {
   putHtml("racts", r.acts);
   if (!reply.dataset.whole) putHtml("rlabel", r.label);
   const inbox = document.getElementById("inbox"), word = document.getElementById("qasend");
-  if (inbox) inbox.hidden = r.mode !== "send";
+  if (inbox) inbox.hidden = r.inbox;  // the box has its own link then
   if (word) word.textContent = r.mode === "send" ? "Send" : "Send in Messenger";
   box.readOnly = r.state === "sending" || r.state === "unknown";
   reply.dataset.mode = r.mode;
@@ -597,7 +606,7 @@ async function sendReply() {
     if (res.status === 401) {  // nothing was sent: the phone is locked, or this browser is not signed in
       sending = box.readOnly = b.disabled = false;
       b.textContent = "Send";
-      if (!document.getElementById("gate")) { err.textContent = "Not sent: this browser is not signed in."; err.hidden = false; }
+      if (!document.getElementById("gate")) { tell(err, `Not sent: this browser is not signed in. ${NEWTAB} to sign in, then come back and press Send.`); err.hidden = false; }
       return;
     }
     if (res.status === 403) refused = await res.text();
@@ -777,6 +786,6 @@ window.addEventListener("submit", async e => {
   if (form.matches("[data-log]")) dirty = true;
   const flag = document.createElement("div");
   flag.id = "signedout"; flag.className = "flag"; flag.setAttribute("role", "alert");
-  flag.innerHTML = "<strong>Not saved: this browser is not signed in</strong><p>Sign in from a new tab. Then come back to this tab and save again.</p>";
+  flag.innerHTML = "<strong>Not saved: this browser is not signed in</strong><p><a href=\"/\" target=\"_blank\" rel=\"noopener\">Open Levain in a new tab</a> to see how to sign in. Then come back to this tab and save again.</p>";
   (by || form).before(flag);
 });

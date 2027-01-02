@@ -103,7 +103,7 @@ def notice(app):
 <form method="post" action="/phone"><p class="acts"><a class="button" href="/phone/setup/1">Set up my phone</a><button name="do" value="seen" class="quiet">Not now</button></p></form></div>"""
 
 
-NO_ADDRESS = warn("Levain does not know its private address yet", "It is given when Levain is started. That is part of step 2 of the setup.")
+NO_ADDRESS = warn("Levain does not have its private address yet", "Follow step 2 of the setup, then start Levain again.")
 
 
 def phone_page(app, con, args, form, err):
@@ -201,7 +201,7 @@ def setup_page(app, con, args, form, err):
 <p class="acts"><a class="button" href="/phone">Finish</a></p>""", crumbs, "/phone")
     body = (step_1, step_2, step_3, step_4)[n - 1](app, err)
     wrong = f'<p class="err" role="alert">{e(err)}</p>' if err and n < 4 else ""
-    on = '<button name="do" value="next">Continue</button>' if n < 4 else ""
+    on = '<button name="do" value="next">Continue</button>' if n < 4 and not (n == 3 and not app.access.address) else ""
     back = f'<a class="button quiet" href="/phone/setup/{n - 1}">Back</a>' if n > 1 else ""
     return page("Set up my phone", f"""{top}{body}{wrong}<form method="post"><p class="acts">{on}{back}<button name="do" value="later" class="quiet">Finish later</button></p></form>""", crumbs, "/phone")
 

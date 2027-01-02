@@ -147,8 +147,8 @@ It is optional, and nothing is contacted until you set it up.
    cannot open an upgraded book.
 10. **Replying.** Write in the box below the messages and press **Send**. It works on the computer running the app and on a phone unlocked with the PIN, until 24 hours
    after the customer's last message. On a private server the box offers **Copy reply** and **Open Messenger**. If Facebook refuses, the text
-   stays and the page says why. If the connection drops, the app checks the chat and never sends again by itself. Once Meta says that
-   replying is not allowed, the app only copies, until a new key is connected.
+   stays and the page says why. Change the text to try again. If the connection drops, the app checks the chat and never
+   sends again by itself. Once Meta says that replying is not allowed, the app only copies, until a new key is connected.
 11. **Which order?** Messages are grouped by order. Press **Move** to correct a match. The rules are in `bakery/matching.py`.
 12. **Questions in Messenger** (More > Facebook Page) shows the texts for Meta's own questions. The guide stops at step 1 until the owner says
    the questions may go live: then set `MAY_GO_LIVE = True` in `bakery/questions.py`.

@@ -12,6 +12,7 @@ import socket
 import ssl
 import sys
 import threading
+import time
 import traceback
 import urllib.error
 import urllib.parse
@@ -27,11 +28,19 @@ LIVE, SEEN = 30, 25  # a chat open on a screen is checked this often, while its 
 WINDOW, LONGEST = 24 * 3600, 2000  # Facebook's limits for a reply: time since the customer wrote, and characters
 SLUG = re.compile(r"[0-9a-f]{24}")
 NAMELESS = "Facebook user"
+KEY_TEXT = r"[\x21-\x7e]{1,2000}"
 START = {"started": False, "ready": False, "past": 0, "t": "idle", "none": False, "pubd": False, "ticks": [], "applied": None,
          "test_from": 0, "tests": 0, "picked": None, "page": None, "hide": False, "lan": True, "lang": "en", "tlang": "en",
          "mark": 0, "mark_ids": [], "base": 0, "last_ok": 0, "last_try": 0, "trouble": None, "slow_until": 0, "backoff": 0, "again": None, "restored": None, "auto": None,
-         "no_send": False, "faq": None}
+         "no_send": False, "faq": None, "added": 0, "checked": None, "cut": False, "gone": None}
+# added: when this key was accepted. checked: what Facebook last said about the key itself, {"kind", "at", "ok": when it last accepted it}.
+# cut: a connected key was deleted. gone: what to say about the deleted key until OK is pressed.
+REFUSED = ("expired", "perm")  # the trouble that only a new key ends: the key was rejected, or may not read messages
+REPLY_WAIT = 30  # seconds that deleting the key waits for a reply that is being sent
 KEEP = ("hide", "lan", "lang", "tlang", "auto", "faq")  # settings that survive disconnecting
+
+
+TROUBLE = {"rejected": "expired", "perm": "perm", "offline": "offline"}  # what a failed check is saved as; anything else is "fb"
 
 
 class Trouble(Exception):
@@ -172,6 +181,10 @@ def write(path, text):
     os.replace(tmp, path)
 
 
+class KeyStays(Exception):
+    """The key file could not be removed, so nothing else was changed."""
+
+
 class Facebook:
     """Everything except try_key(), tick() and the network reads expects the caller to hold lock."""
 
@@ -179,6 +192,8 @@ class Facebook:
         self.book, self.lock, self.get, self.post, self.online = book, lock, get, post, online
         self.dir = book.parent / "facebook"
         self.state = {**START, **self._json("state.json", {})}
+        if self.state["trouble"] == "expired" and not self.state["checked"]:
+            self.state.update(trouble=None, last_try=0)  # older versions called a refused permission the same, so ask again
         self.chats = {}  # slug: chat
         if self.dir.exists():
             for p in self.dir.glob("*.tmp"):
@@ -188,7 +203,7 @@ class Facebook:
                 if c:
                     self.chats[c["slug"]] = c
                     if (c.get("out") or {}).get("state") == "sending":  # the app stopped before the answer came
-                        c["out"].update(state="unknown", checks=0)
+                        c["out"].update(state="unknown" if self.has_key() else "left", checks=0)
         self.gen = 0       # changes when the connection changes, so a check already running is thrown away
         self.v = 0         # changes when a page may need to show something new
         self.pending = None  # a key waiting for "is this your Page?"; memory only
@@ -200,6 +215,8 @@ class Facebook:
         self.viewing, self.looked = {}, {}  # slug: when a page last said the chat is open, and when it was last checked
         self.undo = {}       # slug: (what was said, order number, {message id: where it was}); memory only
         self.replies_to = True  # ask which message a message answers, until Facebook refuses that
+        self.probe, self.told = False, None  # "Check key" was pressed; (what Facebook then said, when). Memory only
+        self.posting, self.closing = {}, False  # slug: name, of replies on their way to Facebook; closing: the key is being deleted
         self.key_lock, self.wake, self.stopping = threading.Lock(), threading.Event(), False
 
     def _json(self, name, default):
@@ -216,8 +233,20 @@ class Facebook:
     def key(self):
         try:
             return (self.dir / "key.txt").read_text(encoding="utf-8").strip()
-        except FileNotFoundError:
+        except (OSError, ValueError):
             return ""
+
+    def has_key(self):
+        """Looks for the file itself: a key whose details are lost, or that cannot be read, is still there to delete."""
+        return os.path.lexists(self.dir / "key.txt")
+
+    def key_state(self):
+        """none, on (connected), setup, or orphan: a key file without the details that belong to it."""
+        s = self.state
+        return "none" if not self.has_key() else "orphan" if not s["page"] else "on" if s["ready"] else "setup" if s["started"] and s["past"] >= 3 else "orphan"
+
+    def checkable(self):
+        return bool(re.fullmatch(KEY_TEXT, self.key()))
 
     def save_chat(self, c, quiet=False):
         write(self.dir / f"chat-{c['slug']}.json", json.dumps(c, ensure_ascii=False))
@@ -240,7 +269,7 @@ class Facebook:
         return sum(c["new"] for c in self.chats.values()) if self.state["ready"] else 0
 
     def busy(self):
-        return self.want or self.running
+        return self.probe or self.want or self.running
 
     def slow(self):
         return self.state["slow_until"] > now()
@@ -255,7 +284,19 @@ class Facebook:
             self.last_press = now()
             self.ask("test" if not self.state["ready"] else "check")
 
+    def check_key(self):
+        """One read that only asks whether Facebook accepts the key."""
+        if self.checkable() and not self.slow() and not self.probe:
+            self.probe, self.told = True, None
+            self.v += 1
+            self.wake.set()
+
     # ---- the key ----
+
+    def heard(self, kind, at=0):
+        """What Facebook just said about the key. Only "rejected" means that the key itself is no longer accepted."""
+        at, old = at or now(), self.state["checked"] or {}
+        return {"kind": kind, "at": at, "ok": at if kind == "ok" else old.get("ok") or self.state["last_ok"]}
 
     def try_key(self, key):
         """Called without the lock, as it waits for Facebook. Returns (kind, time to try again)."""
@@ -269,7 +310,7 @@ class Facebook:
                     return "slow", self.state["slow_until"]
             if not key:
                 return "empty", 0
-            if not re.fullmatch(r"[\x21-\x7e]{1,2000}", key):
+            if not re.fullmatch(KEY_TEXT, key):
                 return "rejected", 0
             try:
                 page, options = self.whose(key)
@@ -331,7 +372,8 @@ class Facebook:
         if not page:
             raise db.BookError("Choose which one is your shop's Page.")
         write(self.dir / "key.txt", p["key"])
-        self.pending, self.gen = None, self.gen + 1
+        self.pending, self.gen, self.probe, self.told = None, self.gen + 1, False, None
+        self.state.update(added=now(), checked={"kind": "ok", "at": p["at"], "ok": p["at"]}, cut=False, gone=None)  # saved by set() below
         if self.state["ready"]:
             self.set(trouble=None, again=None, page=page, no_send=False)
             self.ask("check")
@@ -343,21 +385,47 @@ class Facebook:
             self.ask("look")
 
     def _forget(self, con, **state):
+        try:
+            (self.dir / "key.txt.tmp").unlink(missing_ok=True)
+            (self.dir / "key.txt").unlink(missing_ok=True)  # first, so that a failure leaves everything as it was
+        except OSError:
+            raise KeyStays from None
         self.gen += 1
-        self.want = self.pending = self.people = self.arrived = None
-        (self.dir / "key.txt").unlink(missing_ok=True)
+        self.want = self.pending = self.people = self.arrived = self.told = None
+        self.probe = False
         con.execute("DELETE FROM fb_page")
         self.state = {**START, **{k: self.state[k] for k in KEEP}}
         self.set(**state)
 
-    def disconnect(self, con, delete):
-        if delete:
+    def hold(self):
+        """Before deleting the key. Called without the lock: no new reply starts, and one being sent gets time to end."""
+        with self.lock:
+            self.closing = True
+        end = time.monotonic() + REPLY_WAIT
+        while self.posting and time.monotonic() < end:
+            time.sleep(0.05)
+
+    def delete_key(self, con, chats=False):
+        """The one way to remove a key, whatever state it is in. chats: also delete the chats kept here."""
+        kind, heard = self.key_state(), self.state["checked"] or {}
+        if kind == "none":
+            return
+        had, names = bool(self.chats), []
+        after = {"started": True, "past": 2, "cut": True} if kind == "on" else {"hide": True}
+        self._forget(con, **after)
+        for c in self.chats.values():
+            if (c.get("out") or {}).get("state") in ("sending", "unknown"):
+                names.append(c["name"])
+                c["out"]["state"] = "left"  # no key is left to look it up with
+                self.save_chat(c)
+        if chats and kind == "on":
             con.execute("DELETE FROM fb_chat_order")
             con.execute("UPDATE fb_chat SET customer_id=NULL")
             con.commit()
             for c in list(self.chats.values()):
                 self.drop_chat(c)
-        self._forget(con, started=True, past=2)
+        self.set(gone={"rejected": heard.get("at", 0) if heard.get("kind") == "rejected" else 0,
+                       "chats": "" if not had else "kept" if self.chats else "deleted", "unsure": names})
 
     def stop(self, con):
         self._forget(con, hide=True)
@@ -454,7 +522,7 @@ class Facebook:
         if s["again"]:
             return s["again"]  # Facebook had asked us to wait
         if s["ready"]:
-            return "check" if old >= (3600 if s["trouble"] == "expired" else EVERY) else None
+            return "check" if old >= (3600 if s["trouble"] in REFUSED else EVERY) else None
         return "test" if s["t"] in ("wait", "none") and s["past"] == 3 and old >= EVERY else None
 
     def tick(self):
@@ -468,6 +536,8 @@ class Facebook:
                 with_con(self.book, self.expire)
 
     def look_once(self):
+        if self.probe:
+            return self.ask_about_key()
         with self.lock:
             job = (None if self.slow() else self.want) or self.due()
             if self.want and self.slow():
@@ -493,20 +563,53 @@ class Facebook:
             if gen != self.gen:
                 return
             if not problem:
-                self.set(trouble=None, backoff=0, slow_until=0, last_ok=now(), again=None)
+                self.set(trouble=None, backoff=0, slow_until=0, last_ok=now(), again=None, checked=self.heard("ok"))
             elif problem.kind == "slow":
                 self.slow_down(problem)
-                self.set(trouble="slow", again=job if job in ("look", "choices", "bring") else None)
+                self.set(trouble="slow", again=job if job in ("look", "choices", "bring") else None, checked=self.heard("slow"))
             else:
-                self.set(trouble={"rejected": "expired", "perm": "expired", "offline": "offline"}.get(problem.kind, "fb"), again=None)
+                self.set(trouble=TROUBLE.get(problem.kind, "fb"), again=None, checked=self.heard(problem.kind if problem.kind in TROUBLE else "fb"))
                 if job == "look":
                     self.set(t="idle")
+
+    def ask_about_key(self):
+        """"Check key": one read, which brings in no messages. Setup and waiting jobs stay where they are."""
+        with self.lock:
+            key, page, gen = self.key(), self.state["page"], self.gen
+            if not self.probe or self.slow() or not key:
+                self.probe = False
+                return
+        kind, problem = "ok", None
+        try:
+            _, wait = self.get(key, f"{(page or {}).get('id') or 'me'}/conversations", {"platform": "messenger", "fields": "id", "limit": 1})
+            if wait:
+                problem = Trouble("slow", wait)
+        except Trouble as x:
+            problem = x
+        if problem:
+            kind = problem.kind if problem.kind in (*TROUBLE, "slow") else "fb"
+        with self.lock:
+            if gen != self.gen:
+                return
+            self.probe, self.told = False, (kind, now())
+            self.v += 1
+            if self.key_state() == "orphan":  # write nothing beside it: the details it needs are missing
+                self.state["checked"] = self.heard(kind)
+                if problem and kind == "slow":
+                    self.state["slow_until"] = now() + max(problem.wait, 10) * 60
+                return
+            if kind == "slow":
+                self.slow_down(problem)
+            was = self.state["trouble"]
+            self.set(checked=self.heard(kind), trouble=None if kind == "ok" else TROUBLE.get(kind, kind))
+            if kind == "ok" and was and self.state["ready"]:
+                self.ask("check")  # messages may have waited
 
     def look_at_open_chat(self):
         """One chat: a reply that may or may not have been sent comes first, then the chats open on a screen."""
         with self.lock:
             s, at = self.state, now()
-            if not s["ready"] or self.slow() or s["trouble"] == "expired" or not self.key():
+            if not s["ready"] or self.slow() or s["trouble"] in REFUSED or not self.key():
                 return
             self.viewing = {k: t for k, t in self.viewing.items() if at - t < SEEN and k in self.chats}
             unsure = [k for k, c in self.chats.items() if (c.get("out") or {}).get("state") == "unknown" and at - self.looked.get(k, 0) >= 10]
@@ -522,9 +625,9 @@ class Facebook:
             with self.lock:
                 if self._mine(gen) and x.kind == "slow":
                     self.slow_down(x)
-                    self.set(trouble="slow")
+                    self.set(trouble="slow", checked=self.heard("slow"))
                 elif self._mine(gen) and x.kind == "rejected":
-                    self.set(trouble="expired")
+                    self.set(trouble="expired", checked=self.heard("rejected"))
             return
         with self.lock:
             if not self._mine(gen):
@@ -678,7 +781,7 @@ class Facebook:
                 mine.update(id=m["id"], t=m["t"])
                 del mine["local"]
                 have[m["id"]], changed = mine, changed or "quiet"
-            elif (c.get("out") or {}).get("state") in ("sending", "unknown", "lost") and M.plain(c["out"]["text"]) == M.plain(m["text"]) and m["t"] >= c["out"]["at"] - 120:
+            elif (c.get("out") or {}).get("state") in ("sending", "unknown", "lost", "left") and M.plain(c["out"]["text"]) == M.plain(m["text"]) and m["t"] >= c["out"]["at"] - 120:
                 m["sent"], changed = True, "seen"
                 self._was_sent(c, c["out"]["token"], m["t"])
         return changed
@@ -705,6 +808,8 @@ class Facebook:
 
     def send(self, key_, text, token):
         """One press of Send. Called without the lock, as it waits for Facebook. Returns what happened; "ok" only when Facebook took it."""
+        while self.closing:  # first see whether the key is still there
+            time.sleep(0.05)
         with self.lock:
             c = self.chats.get(key_)
             if not c:
@@ -718,13 +823,20 @@ class Facebook:
             c["draft"] = text
             s = self.state
             early = ("meta" if s["no_send"] else "late" if now() >= self.reply_by(c) else "long" if len(text.strip()) > LONGEST
-                     else "key" if not s["ready"] or s["trouble"] == "expired" or not self.key() else "slow" if self.slow() else "")
+                     else "perm" if s["ready"] and s["trouble"] == "perm" else "off" if not s["ready"] or not self.key() else "key" if s["trouble"] == "expired" else "slow" if self.slow() else "")
             c["out"] = {"state": early or "sending", "token": token, "text": text.strip(), "at": now(), "checks": 0, "until": s["slow_until"]}
             self.save_chat(c)  # on disk first, so that a stop in the middle is never taken for "not sent"
             if early:
                 return early
             gen, key, page, conv, person = self.gen, self.key(), s["page"], {"id": c["id"], "people": []}, c.get("person")
             mine = c["out"]
+            self.posting[key_] = c["name"]
+        try:
+            return self._post_reply(key_, text, token, gen, key, page, conv, person, mine)
+        finally:
+            self.posting.pop(key_, None)
+
+    def _post_reply(self, key_, text, token, gen, key, page, conv, person, mine):
         mid, problem = None, None
         try:
             if not person:  # a chat kept since before the app could reply
@@ -758,11 +870,13 @@ class Facebook:
                 self.save_chat(c)
                 return "ok"
             kind = {"offline": "net", "perm": "meta", "rejected": "key", "person": "person", "slow": "slow", "late": "late", "other": "other"}.get(problem.kind, "unknown")
+            if kind == "unknown" and not self.has_key():
+                kind = "left"  # the key was deleted meanwhile
             if self._mine(gen):
                 if kind == "meta":
                     self.set(no_send=True)
                 elif kind == "key":
-                    self.set(trouble="expired")
+                    self.set(trouble="expired", checked=self.heard("rejected"))
                 elif kind == "slow":
                     self.slow_down(problem)
             if problem.code:
@@ -822,6 +936,9 @@ class Facebook:
 
     def tidy(self, con):
         """At the start and after a restore: finish any deletion that was cut short."""
+        if self.state["page"] and not self.has_key():  # the key went, and the app stopped before it could note that
+            self._forget(con, **({"started": True, "past": 2, "cut": True} if self.state["ready"] else {"hide": True}))
+            con.commit()
         cut = cutoffs(con)
         for c in list(self.chats.values()):
             t, ids = cut.get(c["id"], (0, []))

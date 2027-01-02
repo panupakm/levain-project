@@ -669,7 +669,7 @@ if (reply) {
 // New messages and results appear by themselves. A chat open on a screen also tells the app to check that chat more often,
 // until the page is hidden or has not been used for 10 minutes.
 const watching = document.getElementById("watch"), AWAY = 600000;
-let used = Date.now(), timer = null;
+let used = Date.now(), timer = null, checking = false;  // checking: "Check key" was pressed here
 const away = () => document.hidden || Date.now() - used > AWAY;
 const unsure = () => ["sending", "unknown"].includes(reply?.dataset.state);
 const soon = () => unsure() ? 2000 : watching?.dataset.busy || watching?.dataset.reload ? 1500 : 10000;
@@ -700,11 +700,15 @@ async function look() {
       const fresh = new DOMParser().parseFromString(await (await fetch(location.pathname)).text(), "text/html");
       const heard = document.getElementById("heard"), last = document.getElementById("news")?.dataset.theirs;
       inPlace(() => {
-        for (const id of ["fbconn", "fblist", "msgs", "live", "news"]) {
+        for (const id of ["fbconn", "fbkey", "fblist", "msgs", "live", "news"]) {
           const now = document.getElementById(id), next = fresh.getElementById(id);
           if (!now || !next) continue;
           if (id === "news") Object.assign(now.dataset, next.dataset);
           else if (now.innerHTML !== next.innerHTML) now.replaceChildren(...next.childNodes);
+          if (id === "fbkey" && checking && !fresh.getElementById("watch")?.dataset.busy) {
+            checking = false;
+            if (document.activeElement === now) now.querySelector("form[data-check] button")?.focus({preventScroll: true});
+          }
         }
         if (reply) noteNews();
       });
@@ -738,3 +742,27 @@ if (first) {
   to.tabIndex = -1;
   to.focus({preventScroll: !bad});
 }
+
+// The Facebook key.
+// "Check key" stays on the page, so that the choice about the chats is kept.
+window.addEventListener("submit", async e => {
+  if (e.defaultPrevented || !e.target.matches("form[data-check]")) return;
+  e.preventDefault();
+  const b = e.target.querySelector("button"), area = document.getElementById("fbkey");
+  b.disabled = checking = true;
+  try { await fetch("/facebook", {method: "POST", body: new URLSearchParams({do: b.value})}); } catch { b.disabled = checking = false; return; }
+  area.tabIndex = -1;
+  area.focus({preventScroll: true});  // the button goes away while Facebook is asked
+  lookSoon();
+});
+window.addEventListener("submit", e => {
+  const form = e.target;
+  if (e.defaultPrevented || form.id !== "delkey") return;
+  const b = form.querySelector(".acts button");
+  setTimeout(() => {  // after the browser has read the form
+    for (const x of [b, ...form.querySelectorAll("fieldset"), ...document.querySelectorAll("#fbkey button")]) x.disabled = true;
+    b.textContent = "Deleting…";
+    form.querySelector(".acts a").hidden = true;
+  });
+  fetch("/facebook/state").then(r => r.json()).then(s => { if (s.sending) document.getElementById("delwait").hidden = false; }).catch(() => {});
+});

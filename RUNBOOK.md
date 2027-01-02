@@ -116,7 +116,7 @@ The app can show your Page's Messenger chats next to the order form. It sends a 
 It is optional, and nothing is contacted until you set it up.
 
 1. **More > Facebook Page > Start setup**, on the computer running the app. Five steps: check, create an app at Meta, paste the
-   Page key, test with a real customer's message, choose chats. **Finish later** keeps your place; **Stop setup** ends it.
+   Page key, test with a real customer's message, choose chats. **Finish later** keeps your place; **Stop setup** ends it. Once a key is saved, **Delete key** ends it instead.
 2. New messages appear under **Orders > Chats**. The app checks when it starts, every 5 minutes while it runs, and on **Check now**.
    Facebook lets it read only the latest 20 messages of a chat.
 3. Open a chat, choose the customer once, then fill in the order. Nothing is filled in from the message. After saving, send or copy
@@ -125,8 +125,8 @@ It is optional, and nothing is contacted until you set it up.
    by themselves 90 days after you marked them done. To do chats never are. Customers, orders and Facebook itself do not change.
 5. **Where it is kept.** The key and the messages are in `data/facebook/`, outside the book and its copies. Never share that folder. On a new
    computer, connect again and choose the chats to bring in.
-6. **Phones on the Wi-Fi** can read the chats unless you turn that off under More > Facebook Page. Connecting, disconnecting and
-   deleting work only on the computer running the app.
+6. **Phones on the Wi-Fi** can read the chats unless you turn that off under More > Facebook Page. Connecting, checking or deleting
+   the key and deleting messages work only on the computer running the app.
 7. Use one copy of the app with Facebook. Two connected copies each keep their own chats and Done marks.
 8. **Private server only:** `app.py --manage-from-any-device` lets any device that can open the app connect, disconnect and delete.
    The app has no login, so the network's own access rules are the only lock. Never use it with `--lan` at home. `start.py` does not set it.
@@ -141,6 +141,9 @@ It is optional, and nothing is contacted until you set it up.
    the questions may go live: then set `MAY_GO_LIVE = True` in `bakery/questions.py`.
 13. Upgrading to 2.17.0 lets one chat have several orders (book version 13). A copy is kept as `before-upgrade-...`; older versions of the app
    cannot open the upgraded book.
+14. **The Facebook key.** More > Facebook Page shows the Page's name, when the key was added and what Facebook last said about it, never the key. **Check key** asks
+    Facebook once and brings in no messages. **Delete key** removes it from this copy of Levain only. It does not cancel the key at Facebook, where it may still work, and
+    another copy or a backup of the computer may still have it. Chats are kept unless you choose to delete them; orders and customers stay.
 
 ## Packing and delivery
 

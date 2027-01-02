@@ -236,3 +236,7 @@ button:disabled{opacity:.6}
 [data-shown][hidden],form[data-move][hidden],.live [hidden],.reply [hidden]{display:none!important}
 .live #live{flex:1 1 180px}.reply .acts{margin-bottom:0}
 body:has(#reply),body:has(#reply) .talk{overflow-anchor:none}
+/* Facebook key */
+.fbkey h3{margin:0;overflow-wrap:anywhere}.fbkey .meta{margin:4px 0 12px;color:var(--dim)}
+.fbkey .fbstate{margin:12px 0}.fbkey .fbstate p{margin:4px 0}
+.cancel{margin:24px 0}.cancel li{margin:10px 0}

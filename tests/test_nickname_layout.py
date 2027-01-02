@@ -14,7 +14,16 @@ class NicknameLayout(test_messenger.Messenger):
         locals()[_n] = None
     del _n
 
-    setUp, go, fits, press = (getattr(test_facebook_layout.FacebookLayout, n) for n in ("setUp", "go", "fits", "press"))
+    go, fits, press = (getattr(test_facebook_layout.FacebookLayout, n) for n in ("go", "fits", "press"))
+
+    def setUp(self):
+        super().setUp()
+        test_layout.Layout.browser(self)
+        self.page = self.chrome.new_page(viewport={"width": 390, "height": 844})
+        self.page.set_default_timeout(8000)
+        self.errors = []
+        self.page.on("pageerror", lambda x: self.errors.append(str(x)))
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
 
     def people(self):
         for form in ({"name": "มะลิ ตัวอย่าง", "nickname": "พลอย", "phone": "0800000000", "line": "mali_example"},
@@ -51,7 +60,7 @@ class NicknameLayout(test_messenger.Messenger):
                            ("long", "/customers/5"), ("customer", "/customers/1")):
             self.go(path)
             self.fits("nick-" + name)
-        self.press("Edit")
+        p.get_by_role("link", name="Edit", exact=True).first.click()
         p.get_by_label("Nickname", exact=True).fill("มะ")
         self.fits("nick-edit")
         self.press("Save details")

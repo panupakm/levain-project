@@ -1,4 +1,5 @@
 """The Facebook key's screens in a real browser. Skipped without Playwright and Chromium, like test_layout."""
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -64,13 +65,18 @@ class KeyLayout(FL.FacebookLayout):
         p.evaluate("delwait.hidden = false")
         self.fits("delete-waiting")
         p.evaluate("delwait.hidden = true")
-        p.get_by_role("button", name="Delete key").click(no_wait_after=True)
-        p.wait_for_timeout(1500)  # locators wait until the page has changed, and this is about the time before that
-        self.assertEqual(p.evaluate("[delwait.hidden, document.querySelector('#delkey button').disabled, document.querySelector('#delkey button').textContent]"), [False, True, "Deleting…"])
-        self.assertTrue(self.fb.key())
-        self.fb.posting.clear()
+        # Nothing can be asked of a page that is about to change, so it notes what it shows by itself.
+        p.evaluate("""() => new MutationObserver(() => { const b = document.querySelector("#delkey button");
+            if (!delwait.hidden) sessionStorage.seen = [b.textContent, b.disabled, document.querySelector("#delkey fieldset").disabled] })
+            .observe(document.getElementById("delkey"), {attributes: true, childList: true, subtree: true})""")
+        kept = []
+        t = threading.Timer(2, lambda: (kept.append(self.fb.key()), self.fb.posting.clear()))
+        t.start()
+        self.addCleanup(t.cancel)
+        p.get_by_role("button", name="Delete key").click()
         p.get_by_text("Your chats are kept to read").wait_for()
-        self.assertEqual(self.fb.key(), "")
+        self.assertEqual(p.evaluate("sessionStorage.seen"), "Deleting…,true,true")
+        self.assertEqual((kept, self.fb.key()), ([KEY], ""))
 
     def test_key_screens_fit(self):
         self.go("/facebook")

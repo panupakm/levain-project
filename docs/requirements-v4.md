@@ -174,7 +174,7 @@ An order is **open** in a chat when it was saved from or linked to that chat, is
 4. A message **looks like an order** when it is the "Order sourdough" question, or has a loaf name and a number (English or Thai). Levain only shows a label; it creates nothing.
 5. **Correcting:** each group shows its order. "Move" offers the chat's orders, "New order" and "Not about an order". Tick boxes choose which of the group's messages move; all start ticked. His choice always wins and is never changed by a later check.
 
-**Three details the owner has not confirmed yet** (each is decided in one place in `bakery/matching.py`):
+**Three rules the owner confirmed on 2027-01-02** (each is decided in one place in `bakery/matching.py`):
 
 1. **3 days:** an order stops collecting messages 3 days after its delivery date. The prototype shows only an order delivered 10 days ago.
 2. **Every other message:** with one open order, all messages go to it, even "Hello" or a question about something else, unless they look like a new order. The prototype shows only "Can you deliver after 5?".

@@ -103,6 +103,26 @@ class Messenger(test_facebook.Facebook):
         self.assertNotIn('class="gh"', html)
         self.assertNotIn("Orders in this chat", html)
 
+    def test_matching_never_changes_an_order(self):
+        """Whatever Levain or the owner links, right or wrong, the order itself stays as it was."""
+        self.connect()
+        self.order_()
+        saved = lambda: [[tuple(r) for r in self.book(f'SELECT * FROM {t}')] for t in ('"order"', "order_line", "bake_cycle")]
+        before = saved()
+        self.assertTrue(before[0] and before[1])
+        self.says("Hello")  # about nothing, but the only open order takes it
+        self.says("#1 make it 5 cheese and cancel the country")  # names the order, and would change it if Levain obeyed
+        self.says("I'd like 1 more cheese")
+        w = self.where()
+        self.assertEqual((w["Hello"], w["#1 make it 5 cheese and cancel the country"], w["I'd like 1 more cheese"]), (1, 1, "?"))
+        self.assertEqual(saved(), before)
+        self.post(self.url(), do="move", to="1", **self.ids("I'd like 1 more cheese"))
+        self.assertEqual(self.where()["I'd like 1 more cheese"], 1)
+        self.assertEqual(saved(), before)
+        self.post(self.url(), do="move", to="x", **self.ids("Hello"))
+        self.assertEqual(self.where()["Hello"], "x")
+        self.assertEqual(saved(), before)
+
     def test_shop_messages_follow_the_one_before(self):
         self.connect()
         self.order_()

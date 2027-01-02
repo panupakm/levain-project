@@ -227,7 +227,7 @@ Approved for the copy on the owner's computer. A private server (`--manage-from-
 - **AC12.1** Every page, photo, data address and POST needs a browser signed in with a one-time link, also from loopback. Without it every address gives the same page, with nothing about the bakery.
 - **AC12.2** The link is made at start and opened in the usual browser, or shown in the Terminal window after Return. It works once, for 10 minutes, and a newer one cancels it. It is never written to a file, a pipe or a page.
 - **AC12.3** Only hashes of sign-ins are kept, in an owner-only file beside the book and outside its copies. Each copy of the app has its own cookie name.
-- **AC12.4** One host name, `[::1]`; `localhost` and `127.0.0.1` are redirected to it, and refused for saving.
+- **AC12.4** One host name, `[::1]`; `localhost` and `127.0.0.1` are redirected to it, and refused for saving. Without IPv6 the app falls back to `127.0.0.1`, and its window warns not to connect Facebook.
 - **AC12.5** The app never listens on the Wi-Fi. Phones use one configured HTTPS address, which arrives on a port of its own, and are never "this computer".
 - **AC12.6** A phone shows nothing until the PIN is entered, and stays unlocked for up to 12 hours. Lock, a restart or a new PIN locks it sooner. What was typed stays on the page; nothing is saved or sent by itself.
 - **AC12.7** An unlocked phone can use the app and send replies. Connecting, disconnecting, deleting messages and setting the PIN stay on the computer.

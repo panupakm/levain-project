@@ -30,6 +30,11 @@ To stop Levain, press Ctrl+C."""
 NO_WIFI = """
 Phones no longer open Levain over Wi-Fi, so --lan does nothing.
 They now use the private address: in Levain, open More, then Phone."""
+NO_IPV6 = """
+WARNING: do not connect Facebook to this copy of Levain.
+This computer has no IPv6, so Levain has to use the address 127.0.0.1.
+Previews from your bots may use it too, and could then use your sign-in.
+If Facebook is already connected, disconnect it. Then tell the engineer."""
 LINK = """
 {}
 
@@ -159,6 +164,8 @@ def main():
         say(f"Levain {__version__}, book: {book}")
         if a.lan:
             say(NO_WIFI)
+        if app.access.name == "127.0.0.1":
+            say(NO_IPV6)
         if in_a_window():
             threading.Thread(target=welcome, args=(app, a.port, done), daemon=True).start()
         else:

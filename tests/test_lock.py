@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import urllib.parse
 from datetime import datetime
 from pathlib import Path
@@ -442,6 +443,7 @@ class Window(unittest.TestCase):
                 self.until("To stop Levain, press Ctrl+C.")
                 self.assertIn("Levain should now be open in your browser, already signed in.", self.text)
                 self.assertEqual(self.links(), [])
+                self.assertNotIn("WARNING", self.text)  # this computer has IPv6
                 first = self.opened.read_text().strip().split(f":{self.port}")[1]
                 os.write(self.fd, b"\n")
                 self.until("Do not share the link")
@@ -451,6 +453,32 @@ class Window(unittest.TestCase):
                 self.assertEqual(len(self.opened.read_text().split()), 1)  # Return shows a link; it opens nothing
                 os.write(self.fd, b"\x03")  # Ctrl+C
                 self.assertEqual(self.p.wait(15), 0)
+
+    def test_no_ipv6(self):
+        """A computer without IPv6, made by refusing ::1 to the real program: it still opens, and says what that means."""
+        (self.tmp / "sitecustomize.py").write_text(
+            "import errno, socket\nreal = socket.socket.bind\n"
+            "def bind(self, at):\n"
+            "    if at[0] == '::1':\n        raise OSError(errno.EADDRNOTAVAIL, 'no IPv6')\n"
+            "    return real(self, at)\n"
+            "socket.socket.bind = bind\n")
+        for restarted in ("", "1"):
+            for window in (True, False):
+                with self.subTest(restarted=restarted, window=window), unittest.mock.patch.dict(os.environ, {"PYTHONPATH": str(self.tmp), "LEVAIN_RESTARTED": restarted}):
+                    self.text, self.port = "", free()
+                    self.run_(window=window)
+                    self.until("To stop Levain, press Ctrl+C." if window else "start Levain in a Terminal window")
+                    self.assertIn("WARNING: do not connect Facebook to this copy of Levain.", self.text)
+                    if window:
+                        os.write(self.fd, b"\n")
+                        self.until("Do not share the link")
+                        path = re.findall(r"http://127\.0\.0\.1:\d+(/in/\S+)", self.text)[0]
+                        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+                        self.addCleanup(c.close)
+                        c.request("GET", path, headers={"Host": f"127.0.0.1:{self.port}"})
+                        self.assertEqual(c.getresponse().status, 303)  # he is not locked out
+                    self.p.send_signal(signal.SIGTERM)
+                    self.p.wait(15)
 
     def test_browser_did_not_open(self):
         self.run_(browser="false")

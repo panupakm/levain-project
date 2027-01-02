@@ -8,6 +8,7 @@ Needs Python 3.9 or newer. Nothing else to install, no internet.
    Use a Terminal window: only there can the app show a sign-in link.
 2. It opens in your usual browser, already signed in, at http://[::1]:8020. Old bookmarks to localhost go there by themselves.
    For another browser, press Return in that window and open the link it shows. A link works once, for 10 minutes.
+   If the window warns that this computer has no IPv6, do not connect Facebook: Levain then uses 127.0.0.1, which bot previews may share.
 3. Stop with Ctrl+C. Stopping writes that day's backup.
 
 ## The lock, and your phone

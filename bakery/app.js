@@ -357,7 +357,7 @@ function showPicked(picker, real) {
   }));
 }
 
-// Customer search: hides the people that do not match. Each line of data-text is a name, phone, LINE or Facebook name.
+// Customer search: hides the people that do not match. Each line of data-text is a name, nickname, phone, LINE or Facebook name.
 function search(box) {
   const squash = s => s.normalize("NFKC").toLowerCase().replace(/[\s().-]/g, "");
   const want = squash(box.value), words = box.value.trim().split(/\s+/).map(squash).filter(Boolean);

@@ -912,7 +912,7 @@ def reply_state(app, c, token):
         buttons = inbox + send("Send again", "quiet")
     else:
         buttons = send("Send") + (inbox if state == "person" else "")
-    return {"mode": how, "state": state, "left": "" if how == "meta" and state == "meta" else time_left(app, c, how), "note": told, "acts": buttons,
+    return {"mode": how, "state": state, "left": "" if how == "meta" and state == "meta" else time_left(app, c, how), "note": told, "acts": buttons, "inbox": inbox in buttons,
             "label": f"Reply to {e(c['name'])}" if how == "send" else "Write a reply to copy", "at": (c.get("out") or {}).get("at", 0),
             "next": secrets.token_hex(8) if state == "ok" else ""}
 
@@ -1028,7 +1028,7 @@ def chat_page(app, con, args, form, err):
         make = orders_side(con, opened)
     else:
         make = chat_order(con, c, who, {} if moving else form, "" if moving else err, opened, app.query.get("for", ""))
-    messenger = f'<span id="inbox"{"" if mode(app, c) == "send" else " hidden"}>{out(INBOX, "Open Messenger")}</span>'
+    messenger = f'<span id="inbox"{" hidden" if reply_state(app, c, "")["inbox"] else ""}>{out(INBOX, "Open Messenger")}</span>'
     return page(c["name"], f"""<h1>{name}</h1><div id="fbconn">{connection(app, con)}</div>{undo_note(app, c)}{refused(err) if moving else ""}
 <div class="seg phoneonly" role="group" aria-label="Show messages or order"><button type="button" data-tab="chat">Messages</button><button type="button" data-tab="order">{"Orders" if len(opened) > 1 else "Order"}</button></div>
 <div class="pair" data-show="{"order" if saving or asked else "chat"}"><section class="talk" aria-label="Messages"><h2 class="wideonly">Messages</h2><div class="acts live"><span id="live">{live_line(app)}</span><button type="button" class="quiet phoneonly" data-write>Write a reply</button></div>{top}

@@ -554,7 +554,7 @@ function showReply(r) {
   putHtml("racts", r.acts);
   if (!reply.dataset.whole) putHtml("rlabel", r.label);
   const inbox = document.getElementById("inbox"), word = document.getElementById("qasend");
-  if (inbox) inbox.hidden = r.mode !== "send";
+  if (inbox) inbox.hidden = r.inbox;  // the box has its own link then
   if (word) word.textContent = r.mode === "send" ? "Send" : "Send in Messenger";
   box.readOnly = r.state === "sending" || r.state === "unknown";
   reply.dataset.mode = r.mode;

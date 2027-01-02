@@ -22,15 +22,26 @@ document.addEventListener("click", e => {
     }
   }
   if (b.dataset.copy) {
-    const t = document.getElementById(b.dataset.copy);
-    t.focus(); t.select();
-    // execCommand also works over plain http on the phone, where navigator.clipboard is absent.
-    b.textContent = document.execCommand("copy") ? "Copied" : "Selected: copy it now";
+    b.textContent = copyText(document.getElementById(b.dataset.copy)) ? b.dataset.done || "Copied" : "Selected: copy it now";
   }
   if (b.dataset.finish === "1") finish(b);
   if (b.dataset.finish === "other") askTime();
   if (b.dataset.print) window.print();
 });
+
+// execCommand also works over plain http on the phone, where navigator.clipboard is absent.
+function copyText(from) {
+  let t = from;
+  if (!("value" in from)) {
+    t = document.createElement("textarea");
+    t.value = from.textContent; t.readOnly = true; t.className = "sr";
+    from.after(t);
+  }
+  t.focus({preventScroll: t !== from}); t.select();
+  const ok = document.execCommand("copy");
+  if (t !== from) t.remove();
+  return ok;
+}
 
 // Preparation sheet: each change saves itself; the server sends back the row as it now stands.
 // What is already saved is locked; Edit opens that row. Blank boxes stay open. Saved means: as the app sent it, not as typed since.
@@ -496,30 +507,221 @@ if (pair) {
   });
 }
 
-// New messages and results appear by themselves. Asking this app never causes a check at Facebook.
-const watching = document.getElementById("watch");
-if (watching) {
-  const soon = () => watching.dataset.busy || watching.dataset.reload ? 1500 : 10000;
-  const look = async () => {
-    try {
-      const {v} = await (await fetch("/facebook/state")).json();
-      if (String(v) !== watching.dataset.v) {
-        if (watching.dataset.reload) return location.reload();
-        const fresh = new DOMParser().parseFromString(await (await fetch(location.pathname)).text(), "text/html");
-        for (const id of ["fbconn", "fblist", "msgs"]) {
+// Correcting a match: the form takes the place of the messages it is about.
+function closeMoves() {
+  for (const f of document.querySelectorAll("form[data-move]")) f.hidden = true;
+  for (const x of document.querySelectorAll("[data-shown]")) x.hidden = false;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-moving]");
+  if (!b) return;
+  const was = b.closest(".grp"), k = b.dataset.moving;
+  closeMoves();
+  if (!k) return was.querySelector("button[data-moving]")?.focus();
+  for (const x of was.querySelectorAll("[data-shown]")) x.hidden = true;
+  const form = was.querySelector("form[data-move]");
+  form.hidden = false;
+  form.querySelector("input[type=checkbox]").focus();
+});
+document.addEventListener("submit", e => {
+  const f = e.target.closest("form[data-move]");
+  if (!f) return;
+  const bad = !f.querySelector("[type=checkbox]:checked") ? "Tick at least one message." : !f.querySelector("[type=radio]:checked") ? "Choose where to move them." : "";
+  const say = f.querySelector(".err");
+  say.textContent = bad; say.hidden = !bad;
+  if (bad) e.preventDefault();
+});
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-tap]");
+  if (b) for (const x of document.querySelectorAll("[data-tapped]")) x.hidden = x.dataset.tapped !== b.dataset.tap;
+});
+
+// The reply box. The app decides what it says; this puts it on the page. Only a press of Send sends.
+const reply = document.getElementById("reply"), box = document.getElementById("box");
+let sending = false, drafting = null, drafted = Promise.resolve(), baseline = null;
+const live = more => fetch("/facebook/live", {method: "POST", body: new URLSearchParams({chat: reply.dataset.chat, token: reply.dataset.token, ...more})}).then(r => r.json());
+function putHtml(id, html) {
+  const el = document.getElementById(id);
+  if (!el || el.dataset.html === html) return;
+  el.dataset.html = html;
+  el.innerHTML = html;
+}
+function showReply(r) {
+  if (!r || sending) return;
+  const was = reply.dataset.state, ok = r.state === "ok";
+  putHtml("rleft", r.left);
+  if (!(was === "ok" && !r.state)) putHtml("rnote", r.note);  // "Sent" stays until the next typing
+  putHtml("racts", r.acts);
+  if (!reply.dataset.whole) putHtml("rlabel", r.label);
+  const inbox = document.getElementById("inbox"), word = document.getElementById("qasend");
+  if (inbox) inbox.hidden = r.mode !== "send";
+  if (word) word.textContent = r.mode === "send" ? "Send" : "Send in Messenger";
+  box.readOnly = r.state === "sending" || r.state === "unknown";
+  reply.dataset.mode = r.mode;
+  if (!(was === "ok" && !r.state)) reply.dataset.state = r.state;
+  if (ok) {
+    clearTimeout(drafting); drafting = null;
+    reply.dataset.token = r.next;
+    box.value = "";
+    baseline = null;
+    putHtml("rwrote", "");
+    document.getElementById("unsent")?.remove();
+  }
+}
+function saveDraft() {
+  clearTimeout(drafting); drafting = null;
+  if (!reply.dataset.whole) drafted = live({draft: box.value}).catch(() => {});
+  return drafted;
+}
+async function sendReply() {
+  const err = document.getElementById("rerr");
+  err.hidden = !!box.value.trim();
+  err.textContent = err.hidden ? "" : "Write a reply first.";
+  if (!err.hidden) return box.focus();
+  if (sending) return;
+  sending = true;
+  clearTimeout(drafting); drafting = null;
+  const b = document.getElementById("send");
+  b.disabled = box.readOnly = true;
+  b.textContent = "Sending…";
+  putHtml("rnote", "");
+  await drafted;
+  let answer = null, refused = "";
+  try {
+    const res = await fetch(`/chats/${reply.dataset.chat}/send`, {method: "POST", body: new URLSearchParams({text: box.value, token: reply.dataset.token})});
+    if (res.status === 403) refused = await res.text();
+    else answer = (await res.json()).reply;
+  } catch { /* the app itself did not answer; the next look asks what happened */ }
+  sending = false;
+  if (answer) showReply(answer);
+  else {
+    const note = document.createElement("div"), strong = document.createElement("strong");
+    note.className = "flag"; note.setAttribute("role", "alert");
+    strong.textContent = refused || "We do not know if this was sent. Is the app still running?";
+    note.append(strong);
+    document.getElementById("rnote").replaceChildren(note);
+    document.getElementById("rnote").dataset.html = "?";
+    document.getElementById("racts").dataset.html = "?";
+    reply.dataset.state = "unknown";
+  }
+  if (reply.dataset.state === "ok" || !document.querySelector("#rnote .flag")) box.focus({preventScroll: true});
+  else { const f = document.querySelector("#rnote .flag"); f.tabIndex = -1; f.focus(); }
+  lookSoon();
+}
+function typed() {
+  document.getElementById("rerr").hidden = true;
+  if (reply.dataset.state === "ok" || reply.dataset.copied) { putHtml("rnote", ""); reply.dataset.state = ""; delete reply.dataset.copied; }
+  noteNews();
+  clearTimeout(drafting);
+  drafting = setTimeout(saveDraft, 800);
+}
+// While something is typed, a new message is said above it. The text stays.
+function noteNews() {
+  const n = document.getElementById("news");
+  if (!n) return;
+  if (!baseline || !box.value.trim()) { baseline = {theirs: n.dataset.theirs, ours: n.dataset.ours}; putHtml("rwrote", ""); return; }
+  const [theirs, at] = n.dataset.theirs.split(" "), [ours, when] = n.dataset.ours.split(" ");
+  const name = document.createElement("i");
+  name.textContent = n.dataset.name;
+  if (theirs && theirs !== baseline.theirs.split(" ")[0]) putHtml("rwrote", `<div class="note"><p><strong>${name.innerHTML} wrote again at ${at}</strong></p><p>Read the new message before you send.</p></div>`);
+  else if (ours && ours !== baseline.ours.split(" ")[0]) putHtml("rwrote", `<div class="note"><p><strong>Someone answered in Messenger at ${when}</strong></p><p>Read that answer before you send.</p></div>`);
+}
+if (reply) {
+  for (const id of ["rleft", "rnote", "racts", "rlabel"]) { const el = document.getElementById(id); if (el) el.dataset.html = el.innerHTML; }
+  noteNews();
+  box.addEventListener("input", typed);
+  reply.addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.id === "send") sendReply();
+    if (b.id === "copyreply") {
+      const err = document.getElementById("rerr"), none = !box.value.trim();
+      err.hidden = !none;
+      err.textContent = none ? "Write a reply first." : "";
+      if (none) return box.focus();
+      putHtml("rnote", copyText(box) ? '<p class="ok" role="status">Copied. Now paste it in Messenger.</p>' : '<p role="status">Selected: copy it now.</p>');
+      reply.dataset.copied = "1";
+    }
+    const qa = document.getElementById("qa");
+    if (b.dataset.lang) {
+      for (const x of qa.querySelectorAll("[data-lang]")) x === b ? x.setAttribute("aria-current", "true") : x.removeAttribute("aria-current");
+      fetch("/facebook", {method: "POST", body: new URLSearchParams({do: "lang", lang: b.dataset.lang})}).catch(() => {});
+    }
+    if (b.dataset.quick && !box.readOnly) {
+      const t = JSON.parse(qa.dataset.texts)[qa.querySelector("[data-lang][aria-current]").dataset.lang][b.dataset.quick];
+      box.value = box.value.trim() ? `${box.value.trimEnd()}\n\n${t}` : t;
+      typed();
+    }
+  });
+  document.querySelector("[data-write]")?.addEventListener("click", () => { box.scrollIntoView({block: "center"}); box.focus({preventScroll: true}); });
+  addEventListener("pagehide", () => { if (drafting && !reply.dataset.whole) navigator.sendBeacon("/facebook/live", new URLSearchParams({chat: reply.dataset.chat, draft: box.value})); });
+  const list = document.querySelector(".talk");  // on a computer the messages scroll by themselves: start where something is asked, or at the newest
+  if (list && innerWidth >= 900) { const ask = list.querySelector(".ask"); list.scrollTop = ask ? ask.offsetTop - list.offsetTop : list.scrollHeight; }
+}
+
+// New messages and results appear by themselves. A chat open on a screen also tells the app to check that chat more often,
+// until the page is hidden or has not been used for 10 minutes.
+const watching = document.getElementById("watch"), AWAY = 600000;
+let used = Date.now(), timer = null;
+const away = () => document.hidden || Date.now() - used > AWAY;
+const unsure = () => ["sending", "unknown"].includes(reply?.dataset.state);
+const soon = () => unsure() ? 2000 : watching?.dataset.busy || watching?.dataset.reload ? 1500 : 10000;
+function paused() {
+  for (const x of document.querySelectorAll("[data-paused]")) x.hidden = !away();
+  for (const x of document.querySelectorAll("[data-live]")) x.hidden = away();
+}
+function lookSoon() { clearTimeout(timer); timer = setTimeout(look, 300); }
+// What is being read or typed stays where it is on the screen.
+function inPlace(change) {
+  const at = reply && (reply.contains(document.activeElement) || reply.getBoundingClientRect().top < innerHeight) ? reply : null;
+  const before = at?.getBoundingClientRect().top;
+  change();
+  if (!at || !at.offsetParent) return;
+  const moved = at.getBoundingClientRect().top - before, list = document.querySelector(".talk");
+  (innerWidth >= 900 && list ? list : window).scrollBy(0, moved);
+}
+async function look() {
+  try {
+    let v;
+    if (reply) {
+      const got = await live(away() ? {} : {watching: "1"});
+      v = got.v;
+      inPlace(() => showReply(got.reply));
+    } else v = (await (await fetch("/facebook/state")).json()).v;
+    if (watching && String(v) !== watching.dataset.v && !document.querySelector("form[data-move]:not([hidden])")) {  // never while messages are being ticked
+      if (watching.dataset.reload) return location.reload();
+      const fresh = new DOMParser().parseFromString(await (await fetch(location.pathname)).text(), "text/html");
+      const heard = document.getElementById("heard"), last = document.getElementById("news")?.dataset.theirs;
+      inPlace(() => {
+        for (const id of ["fbconn", "fblist", "msgs", "live", "news"]) {
           const now = document.getElementById(id), next = fresh.getElementById(id);
-          if (now && next && now.innerHTML !== next.innerHTML) now.replaceChildren(...next.childNodes);
+          if (!now || !next) continue;
+          if (id === "news") Object.assign(now.dataset, next.dataset);
+          else if (now.innerHTML !== next.innerHTML) now.replaceChildren(...next.childNodes);
         }
-        const w = fresh.getElementById("watch");
-        if (w) {
-          watching.dataset.v = w.dataset.v;
-          if (w.dataset.busy) watching.dataset.busy = "1"; else delete watching.dataset.busy;
-        }
+        if (reply) noteNews();
+      });
+      const n = document.getElementById("news");
+      if (heard && n.dataset.theirs !== last) heard.textContent = `New message from ${n.dataset.name}`;
+      const w = fresh.getElementById("watch");
+      if (w) {
+        watching.dataset.v = w.dataset.v;
+        if (w.dataset.busy) watching.dataset.busy = "1"; else delete watching.dataset.busy;
       }
-    } catch { /* the app is not running; ask again later */ }
-    setTimeout(look, soon());
-  };
-  setTimeout(look, soon());
+    }
+  } catch { /* the app is not running; ask again later */ }
+  paused();
+  clearTimeout(timer);
+  timer = setTimeout(look, soon());
+}
+if (watching || reply) {
+  timer = setTimeout(look, reply ? 300 : soon());
+  for (const what of ["pointerdown", "keydown", "wheel", "touchmove"]) addEventListener(what, () => {
+    const was = away();
+    used = Date.now();
+    if (was) lookSoon();
+  }, {passive: true});
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { used = Date.now(); lookSoon(); } });
 }
 
 // Each step starts at its heading, or at what went wrong.

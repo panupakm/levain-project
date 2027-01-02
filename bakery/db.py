@@ -344,7 +344,25 @@ CREATE TABLE fb_chat (
   cut_auto INTEGER NOT NULL DEFAULT 0 CHECK (cut_auto IN (0,1))
 );
 """
-VERSION = 12  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
+# Version 13: one chat can have several orders (R11, owner, 2027-01-02). Which message belongs to which order stays outside the book.
+SCHEMA_13 = """
+CREATE TABLE fb_chat_new (
+  chat_id TEXT PRIMARY KEY,
+  customer_id INTEGER REFERENCES customer(id),
+  cut_t INTEGER, cut_ids TEXT, cut_on TEXT,
+  cut_auto INTEGER NOT NULL DEFAULT 0 CHECK (cut_auto IN (0,1))
+);
+INSERT INTO fb_chat_new SELECT chat_id, customer_id, cut_t, cut_ids, cut_on, cut_auto FROM fb_chat;
+CREATE TABLE fb_chat_order (
+  chat_id TEXT NOT NULL REFERENCES fb_chat(chat_id) ON DELETE CASCADE,
+  order_id INTEGER NOT NULL REFERENCES "order"(id) ON DELETE CASCADE,
+  PRIMARY KEY (chat_id, order_id)
+);
+INSERT INTO fb_chat_order SELECT chat_id, order_id FROM fb_chat WHERE order_id IS NOT NULL;
+DROP TABLE fb_chat;
+ALTER TABLE fb_chat_new RENAME TO fb_chat;
+"""
+VERSION = 13  # 4: flax corrected from 27 g to 17 g. 5: nuts and sesame are weighed and baked on the Dough day
 
 # The owner's weights, 2027-01-01. style: (items replaced by these, [(matches, name, grams per loaf)])
 OWNER_WEIGHTS = {
@@ -492,6 +510,12 @@ def migrate(path, keep_copy=True):
                 for statement in SCHEMA_12.split(";\n"):
                     if statement.strip():
                         con.execute(statement)
+            if had < 13 <= VERSION:
+                for statement in SCHEMA_13.split(";\n"):
+                    if statement.strip():
+                        con.execute(statement)
+                if con.execute("PRAGMA foreign_key_check").fetchone():
+                    raise BookError("The upgrade found records that do not match. The book has not been changed.")
             con.execute(f"PRAGMA user_version = {VERSION}")
             con.execute("COMMIT")
         except BaseException:

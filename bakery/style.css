@@ -208,3 +208,31 @@ main:has(.wiz){max-width:980px}.wiz{display:grid;grid-template-columns:250px min
 .picks button{display:block;width:100%;text-align:left;background:none;color:var(--go);border-radius:0;padding:12px 0;font-weight:500}
 @media (max-width:899px){.pair[data-show=chat]>.make,.pair[data-show=order]>.talk{display:none}}
 [data-focus]:focus,.flag:focus{outline:none}
+/* ---- Messenger ordering (R11) ---- */
+.grp{border-left:4px solid var(--line);padding-left:12px;margin:20px 0}
+.grp.on{border-color:var(--go)}.grp.ask{border-color:var(--warn)}
+.gh{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px}
+.gh h3{margin:0;font-size:1rem;flex:1 1 200px;overflow-wrap:anywhere}.gh h3 small{display:block;color:var(--dim);font-size:16px;font-weight:500}
+.grp .msgs{margin:8px 0 0}.grp .msgs li:last-child{margin-bottom:0}
+.msgs .tag{display:block;margin-top:6px}.msgs li button,.msgs li .button{margin-top:8px}
+.choice{display:grid;gap:8px;margin:12px 0}.choice button{text-align:left;width:100%}
+.reply{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:20px 0}
+.reply>:first-child{margin-top:0}.reply>:last-child{margin-bottom:0}.reply textarea{min-height:110px;margin-top:6px}
+.reply label{font-weight:700}.reply .left{margin:4px 0}.soon{color:var(--warn);font-weight:600}
+.reply .quick{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.reply .quick button{padding:10px 12px}
+.orders-in{list-style:none;margin:0;padding:0}.orders-in li{background:var(--card);border-radius:14px;padding:16px;margin:12px 0}
+.tickmsg{display:flex;gap:12px;align-items:flex-start;padding:10px 0;min-height:48px;border-bottom:1px solid var(--line)}.tickmsg input{flex:none}.tickmsg:has([type=radio]){align-items:center;padding:0;margin:0}.tickmsg span{overflow-wrap:anywhere}.tickmsg small{display:block;color:var(--dim);font-size:16px}
+form[data-move] fieldset{border:0;margin:0 0 20px;padding:0;min-width:0}form[data-move] legend{font-weight:700;padding:0}
+.ans{white-space:pre-line;overflow-wrap:anywhere;background:var(--bg);border-radius:10px;padding:12px;margin:8px 0}
+button:disabled{opacity:.6}
+.reply .sumtext{min-height:280px}
+.ms{max-width:390px;margin:16px auto;background:#fff;color:#111;border:1px solid #bbb;border-radius:24px;padding:16px;font-size:16px;line-height:1.4}
+.ms b{display:block;text-align:center;margin-bottom:16px}
+.ms .q{display:block;width:100%;margin:8px 0;background:#fff;color:#0a58ca;border:1px solid #0a58ca;border-radius:20px;text-align:center;font-weight:600}
+.ms p{white-space:pre-line;padding:10px 14px;border-radius:18px;max-width:88%;margin:10px 0;overflow-wrap:anywhere}
+.ms .me{background:#0a58ca;color:#fff;margin-left:auto}
+.ms .sh{background:#eee}
+.choice button{min-height:48px}.seg button[data-lang]{min-height:48px}
+[data-shown][hidden],form[data-move][hidden],.live [hidden],.reply [hidden]{display:none!important}
+.live #live{flex:1 1 180px}.reply .acts{margin-bottom:0}
+body:has(#reply),body:has(#reply) .talk{overflow-anchor:none}

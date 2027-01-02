@@ -33,7 +33,7 @@ class Facebook(WebBase):
         self.fb = self.plug(self.app)
 
     def plug(self, app):
-        app.fb.get, app.fb.online = self.face, lambda: True
+        app.fb.get, app.fb.post, app.fb.online = self.face, self.face.post, lambda: True
         return app.fb
 
     def t(self, minutes=0):
@@ -377,12 +377,13 @@ class Facebook(WebBase):
         self.assertIn("Choose the delivery date", self.post(self.url(), **self.order(delivery_date=""))[1])
         for _ in range(2):
             html = self.post(self.url(), **self.order(channel="line"))[1]
-        self.assertIn("Order saved", html)
+        self.assertIn("Order #1 saved", html)
         self.assertEqual([tuple(r) for r in self.book('SELECT id, channel, status FROM "order"')], [(1, "facebook", "confirmed")])
         self.assertIn("Delivery by Grab\nAddress: 1 Example Road", html)
         self.assertIn("we will tell you the fee later", html)
-        self.assertIn("Order: 2 Country loaf, 1 Cranberry, Sunday 17 January", self.req("/chats")[1])
-        html = self.req(self.url())[1]
+        self.assertIn("Order: #1<", self.req("/chats")[1])
+        self.assertIn("Orders in this chat", self.req(self.url())[1])
+        html = self.req(self.url() + "?new=1")[1]
         self.assertIn("Already ordered for this bake:", html)
         self.assertIn("/orders/1?edit=1", html)
         html = self.post(self.url() + "/saved/1", do="lang", lang="th")[1]
@@ -402,7 +403,7 @@ class Facebook(WebBase):
         more = self.order(token="t2", bake="1", q_country="1", q_cranberry="")
         self.assertIn("Save as waiting", self.post(self.url(), **more)[1])
         html = self.post(self.url(), **more, wait="1")[1]
-        self.assertIn("Saved as waiting", html)
+        self.assertIn("Order #2 saved as waiting", html)
         text = re.search(r'class="sumtext"[^>]*>(.*?)</textarea>', html, re.S)[1]
         self.assertIn("waiting list", text)
         self.assertNotRegex(text.lower(), r"\bpay")
@@ -808,7 +809,7 @@ class Facebook(WebBase):
         con.close()
         db.init(path)
         con = sqlite3.connect(path)
-        self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 12)
+        self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], db.VERSION)
         self.assertEqual(con.execute("SELECT COUNT(*) FROM customer").fetchone()[0], 1)
         self.assertEqual(con.execute("SELECT COUNT(*) FROM fb_chat").fetchone()[0], 0)
         con.close()

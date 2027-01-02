@@ -112,15 +112,15 @@ keep an order, move it to another bake first. Customers stay. A "before-delete" 
 
 ## Orders from Facebook
 
-The app can show your Page's Messenger chats next to the order form. It only reads: it never replies, and you save every order.
+The app can show your Page's Messenger chats next to the order form. It sends a reply only when you press Send, and you save every order.
 It is optional, and nothing is contacted until you set it up.
 
 1. **More > Facebook Page > Start setup**, on the computer running the app. Five steps: check, create an app at Meta, paste the
    Page key, test with a real customer's message, choose chats. **Finish later** keeps your place; **Stop setup** ends it.
 2. New messages appear under **Orders > Chats**. The app checks when it starts, every 5 minutes while it runs, and on **Check now**.
    Facebook lets it read only the latest 20 messages of a chat.
-3. Open a chat, choose the customer once, then fill in the order. Nothing is filled in from the message. After saving, copy the
-   English or Thai summary and paste it in Messenger yourself. **Mark as done** when you have replied; a new message brings it back.
+3. Open a chat, choose the customer once, then fill in the order. Nothing is filled in from the message. After saving, send or copy
+   the English or Thai summary. **Mark as done** when you have replied; a new message brings it back.
 4. **Deleting.** **Delete these messages** removes one chat's messages from the app; it cannot be undone. Done chats are deleted
    by themselves 90 days after you marked them done. To do chats never are. Customers, orders and Facebook itself do not change.
 5. **Where it is kept.** The key and the messages are in `data/facebook/`, outside the book and its copies. Never share that folder. On a new
@@ -132,6 +132,15 @@ It is optional, and nothing is contacted until you set it up.
    The app has no login, so the network's own access rules are the only lock. Never use it with `--lan` at home. `start.py` does not set it.
 9. Upgrading to 2.16.0 adds two tables to the book (version 12). A copy is kept as `before-upgrade-...`; older versions of the app
    cannot open an upgraded book.
+10. **Replying.** Write in the box below the messages and press **Send**. It works only on the computer running the app, and until 24 hours
+   after the customer's last message. Everywhere else the box offers **Copy reply** and **Open Messenger**. If Facebook refuses, the text
+   stays and the page says why. If the connection drops, the app checks the chat and never sends again by itself. Once Meta says that
+   replying is not allowed, the app only copies, until a new key is connected.
+11. **Which order?** Messages are grouped by order. Press **Move** to correct a match. The rules are in `bakery/matching.py`.
+12. **Questions in Messenger** (More > Facebook Page) shows the texts for Meta's own questions. The guide stops at step 1 until the owner says
+   the questions may go live: then set `MAY_GO_LIVE = True` in `bakery/questions.py`.
+13. Upgrading to 2.17.0 lets one chat have several orders (book version 13). A copy is kept as `before-upgrade-...`; older versions of the app
+   cannot open the upgraded book.
 
 ## Packing and delivery
 

@@ -1,9 +1,10 @@
-"""Reads the shop's Facebook Page chats. It never sends anything to Facebook or to customers.
+"""Reads the shop's Facebook Page chats, and sends a reply when a person presses Send on the computer running the app.
 
 Kept beside the book, never in it or its copies: the key, the setup place, and one file per chat, so that deleting
-a chat's messages removes a whole file. In the book: which customer and order a chat belongs to, and the cut-off
+a chat's messages removes a whole file, with what was typed or sent. In the book: which customer and orders a chat belongs to, and the cut-off
 that keeps deleted messages from being fetched again."""
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -17,21 +18,24 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 
-from . import db
+from . import db, matching as M
 from .db import BKK
 
 API = "https://graph.facebook.com/v27.0"  # the only place the API version is set
 EVERY, AFTER_PRESS, KEEP_DAYS, SOON_DAYS, LATEST = 300, 30, 90, 14, 20
+LIVE, SEEN = 30, 25  # a chat open on a screen is checked this often, while its page said so this recently (seconds)
+WINDOW, LONGEST = 24 * 3600, 2000  # Facebook's limits for a reply: time since the customer wrote, and characters
 SLUG = re.compile(r"[0-9a-f]{24}")
 NAMELESS = "Facebook user"
 START = {"started": False, "ready": False, "past": 0, "t": "idle", "none": False, "pubd": False, "ticks": [], "applied": None,
          "test_from": 0, "tests": 0, "picked": None, "page": None, "hide": False, "lan": True, "lang": "en", "tlang": "en",
-         "mark": 0, "mark_ids": [], "base": 0, "last_ok": 0, "last_try": 0, "trouble": None, "slow_until": 0, "backoff": 0, "again": None, "restored": None, "auto": None}
-KEEP = ("hide", "lan", "lang", "tlang", "auto")  # settings that survive disconnecting
+         "mark": 0, "mark_ids": [], "base": 0, "last_ok": 0, "last_try": 0, "trouble": None, "slow_until": 0, "backoff": 0, "again": None, "restored": None, "auto": None,
+         "no_send": False, "faq": None}
+KEEP = ("hide", "lan", "lang", "tlang", "auto", "faq")  # settings that survive disconnecting
 
 
 class Trouble(Exception):
-    """kind: offline, fb (not responding), slow, rejected (key), perm (not allowed), person, other, empty"""
+    """kind: offline, fb (not responding), slow, rejected (key), perm (not allowed), person, late, other, empty, unknown (sent or not)"""
 
     def __init__(self, kind, wait=0, code=0):
         super().__init__(kind)
@@ -47,6 +51,10 @@ def when(text):
     if str(text).isdecimal():
         return int(text)
     return int(datetime.strptime(text.replace("Z", "+0000"), "%Y-%m-%dT%H:%M:%S%z").timestamp())
+
+
+def when_iso(text):
+    return int(datetime.fromisoformat(text).timestamp())
 
 
 def slug(chat_id):
@@ -87,6 +95,40 @@ def get(key, path, params):
         raise Trouble("fb" if slow else "offline") from None
     except OSError:
         raise Trouble("fb") from None
+
+
+def post(key, path, body):
+    """One message. Trouble "offline" only when it certainly never left; any other lost connection is "unknown". Never tried twice."""
+    host, _, root = API.partition("://")[2].partition("/")
+    con = http.client.HTTPSConnection(host, timeout=20, context=certificates())
+    try:
+        try:
+            con.connect()
+        except OSError:
+            raise Trouble("offline") from None
+        try:
+            con.request("POST", f"/{root}/{path}", json.dumps(body).encode(), {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+            r = con.getresponse()
+            answer = json.loads(r.read())
+        except (OSError, http.client.HTTPException, ValueError):
+            raise Trouble("unknown") from None
+        if r.status == 200 and isinstance(answer, dict) and answer.get("message_id"):
+            return str(answer["message_id"])
+        error = answer.get("error") if isinstance(answer, dict) else None
+        raise refusal(r.status, error or {}, waiting(r.headers))
+    finally:
+        con.close()
+
+
+def refusal(status, error, wait):
+    """Why Facebook did not send. Only a clear refusal counts as not sent."""
+    code, sub = error.get("code") or 0, error.get("error_subcode") or 0
+    if sub == 2018278:
+        return Trouble("late", code=code)
+    if code in (551, 1545041) or sub in (1545041, 2018001):
+        return Trouble("person", code=code)
+    x = trouble(status, error, wait)
+    return Trouble("unknown", code=code) if x.kind == "fb" else x
 
 
 def waiting(headers):
@@ -134,7 +176,7 @@ class Facebook:
     """Everything except try_key(), tick() and the network reads expects the caller to hold lock."""
 
     def __init__(self, book, lock):
-        self.book, self.lock, self.get, self.online = book, lock, get, online
+        self.book, self.lock, self.get, self.post, self.online = book, lock, get, post, online
         self.dir = book.parent / "facebook"
         self.state = {**START, **self._json("state.json", {})}
         self.chats = {}  # slug: chat
@@ -145,6 +187,8 @@ class Facebook:
                 c = self._json(p.name, None)
                 if c:
                     self.chats[c["slug"]] = c
+                    if (c.get("out") or {}).get("state") == "sending":  # the app stopped before the answer came
+                        c["out"].update(state="unknown", checks=0)
         self.gen = 0       # changes when the connection changes, so a check already running is thrown away
         self.v = 0         # changes when a page may need to show something new
         self.pending = None  # a key waiting for "is this your Page?"; memory only
@@ -153,6 +197,9 @@ class Facebook:
         self.flash = None    # (text, slug to undo) for the next page
         self.want = "check" if self.state["ready"] else None
         self.running, self.last_press, self.brought = None, 0, False  # brought: did the latest check find anything new?
+        self.viewing, self.looked = {}, {}  # slug: when a page last said the chat is open, and when it was last checked
+        self.undo = {}       # slug: (what was said, order number, {message id: where it was}); memory only
+        self.replies_to = True  # ask which message a message answers, until Facebook refuses that
         self.key_lock, self.wake, self.stopping = threading.Lock(), threading.Event(), False
 
     def _json(self, name, default):
@@ -172,12 +219,13 @@ class Facebook:
         except FileNotFoundError:
             return ""
 
-    def save_chat(self, c):
+    def save_chat(self, c, quiet=False):
         write(self.dir / f"chat-{c['slug']}.json", json.dumps(c, ensure_ascii=False))
         self.chats[c["slug"]] = c
-        self.v += 1
+        self.v += not quiet
 
     def drop_chat(self, c):
+        self.undo.pop(c["slug"], None)
         (self.dir / f"chat-{c['slug']}.json").unlink(missing_ok=True)
         self.chats.pop(c["slug"], None)
         self.v += 1
@@ -285,7 +333,7 @@ class Facebook:
         write(self.dir / "key.txt", p["key"])
         self.pending, self.gen = None, self.gen + 1
         if self.state["ready"]:
-            self.set(trouble=None, again=None, page=page)
+            self.set(trouble=None, again=None, page=page, no_send=False)
             self.ask("check")
         elif page_row(con) and not self.state["started"]:  # a new computer: only the chats are still to be chosen
             self.set(started=True, past=4, page=page, trouble=None)
@@ -304,7 +352,8 @@ class Facebook:
 
     def disconnect(self, con, delete):
         if delete:
-            con.execute("UPDATE fb_chat SET customer_id=NULL, order_id=NULL")
+            con.execute("DELETE FROM fb_chat_order")
+            con.execute("UPDATE fb_chat SET customer_id=NULL")
             con.commit()
             for c in list(self.chats.values()):
                 self.drop_chat(c)
@@ -332,15 +381,34 @@ class Facebook:
                 break
         return sorted((r for r in out if since is None or r["t"] >= since), key=lambda r: -r["t"])
 
-    def read(self, key, page, conv):
-        """The latest messages of one chat, oldest first, and whether there are older ones."""
-        fields = "id,created_time,from,message"
+    def _messages(self, key, chat_id):
+        """Facebook may refuse a field it does not offer this Page, so ask again with less."""
+        fields, more = "id,created_time,from,message", ",attachments"
+        ask = lambda extra: self.get(key, chat_id, {"fields": f"messages.limit({LATEST}){{{fields}{extra}}}"})
+        if self.replies_to:
+            try:
+                return ask(more + ",reply_to")
+            except Trouble as x:
+                if x.kind not in ("other", "perm"):
+                    raise
+            try:
+                got = ask(more)
+                self.replies_to = False
+                return got
+            except Trouble as x:
+                if x.kind != "other":
+                    raise
+            return ask("")
         try:
-            data, wait = self.get(key, conv["id"], {"fields": f"messages.limit({LATEST}){{{fields},attachments}}"})
+            return ask(more)
         except Trouble as x:
             if x.kind != "other":
                 raise
-            data, wait = self.get(key, conv["id"], {"fields": f"messages.limit({LATEST}){{{fields}}}"})
+        return ask("")
+
+    def read(self, key, page, conv):
+        """The latest messages of one chat, oldest first, and whether there are older ones."""
+        data, wait = self._messages(key, conv["id"])
         if wait:
             raise Trouble("slow", wait)
         box, out, name = data.get("messages") or {}, [], ""
@@ -352,6 +420,11 @@ class Facebook:
             kind = "text" if m.get("message") else "photo" if files and all(str(f.get("mime_type", "")).startswith("image/") for f in files) else "other"
             me = str(who.get("id", "")) == page["id"]
             out.append({"id": str(m["id"]), "t": when(m["created_time"]), "me": me, "text": m.get("message") or "", "kind": kind})
+            answers = m.get("reply_to") if isinstance(m.get("reply_to"), dict) else {}
+            if answers.get("mid") or answers.get("id"):
+                out[-1]["re"] = str(answers.get("mid") or answers["id"])
+            if not me and who.get("id"):
+                conv["person"] = str(who["id"])
             name = name or ("" if me else who.get("name") or "")
         name = next((p["name"] for p in conv["people"] if str(p.get("id")) != page["id"] and p.get("name")), "") or name
         conv["name"] = name or NAMELESS
@@ -389,6 +462,7 @@ class Facebook:
         while the app was off keeps the chat. Without a connection or internet the deletion goes ahead."""
         try:
             self.look_once()
+            self.look_at_open_chat()
         finally:
             with self.lock:
                 with_con(self.book, self.expire)
@@ -427,6 +501,42 @@ class Facebook:
                 self.set(trouble={"rejected": "expired", "perm": "expired", "offline": "offline"}.get(problem.kind, "fb"), again=None)
                 if job == "look":
                     self.set(t="idle")
+
+    def look_at_open_chat(self):
+        """One chat: a reply that may or may not have been sent comes first, then the chats open on a screen."""
+        with self.lock:
+            s, at = self.state, now()
+            if not s["ready"] or self.slow() or s["trouble"] == "expired" or not self.key():
+                return
+            self.viewing = {k: t for k, t in self.viewing.items() if at - t < SEEN and k in self.chats}
+            unsure = [k for k, c in self.chats.items() if (c.get("out") or {}).get("state") == "unknown" and at - self.looked.get(k, 0) >= 10]
+            todo = unsure or [k for k in self.viewing if at - self.looked.get(k, 0) >= LIVE]
+            if not todo:
+                return
+            one = min(todo, key=lambda k: self.looked.get(k, 0))
+            self.looked[one] = at
+            gen, key, page, conv = self.gen, self.key(), s["page"], {"id": self.chats[one]["id"], "people": []}
+        try:
+            msgs, older = self.read(key, page, conv)
+        except Trouble as x:
+            with self.lock:
+                if self._mine(gen) and x.kind == "slow":
+                    self.slow_down(x)
+                    self.set(trouble="slow")
+                elif self._mine(gen) and x.kind == "rejected":
+                    self.set(trouble="expired")
+            return
+        with self.lock:
+            if not self._mine(gen):
+                return
+            with_con(self.book, lambda con: self.store(con, conv, msgs, older))
+            c = self.chats.get(one)
+            out = c and c.get("out")
+            if out and out["state"] == "unknown" and out["at"] <= at:
+                out["checks"] = out.get("checks", 0) + 1
+                if out["checks"] >= 2 and at - out["at"] >= 20:
+                    out["state"] = "lost"
+                self.save_chat(c)
 
     def slow_down(self, x):
         wait = max(x.wait, min(60, self.state["backoff"] * 2 or 10))
@@ -520,8 +630,9 @@ class Facebook:
     def store(self, con, conv, msgs, older, chosen=False):
         """Adds fetched messages to a chat. Whatever was deleted stays deleted, even if this check began before."""
         cut_t, cut_ids = cutoffs(con).get(conv["id"], (0, []))
-        msgs = [m for m in msgs if m["t"] > cut_t or (m["t"] == cut_t and m["id"] not in cut_ids)]
+        msgs = [m for m in msgs if m["t"] >= cut_t and m["id"] not in cut_ids]
         c = self.chats.get(slug(conv["id"]))
+        tidied = c and self._recognise(c, conv, msgs)
         have = {m["id"] for m in c["msgs"]} if c else set()
         fresh = [m for m in msgs if m["id"] not in have]
         theirs = [m for m in fresh if not m["me"]]
@@ -533,13 +644,138 @@ class Facebook:
         elif fresh and len(fresh) == len(msgs) and older and not cut_t:
             c["older"] = True  # more was written than the app could read
         if not fresh:
-            return
+            return self.save_chat(c, quiet=tidied == "quiet") if tidied else None
+        answers = {M.plain(a) for a in (self.state["faq"] or {}).get("answers", [])}
+        for m in fresh:
+            if m["me"] and M.plain(m["text"]) in answers:
+                m["auto"] = True
         if theirs and (not c["msgs"] or theirs[-1]["t"] >= c["msgs"][-1]["t"]):
-            c.update(todo=True, done_at=None, new=not max(fresh, key=lambda m: m["t"])["me"])  # the shop may have answered already
+            c.update(todo=True, done_at=None, new=not max((m for m in fresh if not m.get("auto")), key=lambda m: m["t"])["me"])  # the shop may have answered already
         if conv["name"] != NAMELESS:
             c["name"] = conv["name"]
         c["msgs"] = sorted(c["msgs"] + fresh, key=lambda m: m["t"])
+        M.match(c["msgs"], {m["id"] for m in fresh}, {o["token"]: o["id"] for o in M.of_chat(con, conv["id"]) if M.is_open(o)})
+        if conv.get("person"):
+            c["person"] = conv["person"]
         self.brought = True
+        self.save_chat(c)
+
+    def _recognise(self, c, conv, msgs):
+        """What was sent from here comes back from Facebook, perhaps under another id. Returns what changed."""
+        changed, have = "", {m["id"]: m for m in c["msgs"]}
+        if conv.get("person") and c.get("person") != conv["person"]:
+            c["person"], changed = conv["person"], "quiet"
+        for m in msgs:
+            mine = have.get(m["id"])
+            if not m["me"] or (mine and not mine.get("local")):
+                continue
+            mine = mine or next((x for x in c["msgs"] if x.get("local") and M.plain(x["text"]) == M.plain(m["text"]) and abs(x["t"] - m["t"]) <= 300), None)
+            if mine:
+                mine.update(id=m["id"], t=m["t"])
+                del mine["local"]
+                have[m["id"]], changed = mine, changed or "quiet"
+            elif (c.get("out") or {}).get("state") in ("sending", "unknown", "lost") and M.plain(c["out"]["text"]) == M.plain(m["text"]) and m["t"] >= c["out"]["at"] - 120:
+                m["sent"], changed = True, "seen"
+                self._was_sent(c, c["out"]["token"], m["t"])
+        return changed
+
+    def _was_sent(self, c, token, t):
+        c.update(last={"token": token, "at": t}, out=None, draft="")
+
+    # ---- replying ----
+
+    def reply_by(self, c):
+        """When Facebook stops taking a reply, or 0 when the customer has written nothing."""
+        return max((m["t"] + WINDOW for m in c["msgs"] if not m["me"]), default=0)
+
+    def keep_draft(self, c, text):
+        if (c.get("out") or {}).get("state") not in ("sending", "unknown") and c.get("draft", "") != text[:20000]:
+            c["draft"] = text[:20000]
+            self.save_chat(c, quiet=True)
+
+    def send(self, key_, text, token):
+        """One press of Send. Called without the lock, as it waits for Facebook. Returns what happened; "ok" only when Facebook took it."""
+        with self.lock:
+            c = self.chats.get(key_)
+            if not c:
+                return "gone"
+            if (c.get("last") or {}).get("token") == token:
+                return "ok"  # the button was pressed twice
+            if (c.get("out") or {}).get("state") in ("sending", "unknown"):
+                return c["out"]["state"]
+            if not text.strip():
+                return "empty"
+            c["draft"] = text
+            s = self.state
+            early = ("meta" if s["no_send"] else "late" if now() >= self.reply_by(c) else "long" if len(text.strip()) > LONGEST
+                     else "key" if not s["ready"] or s["trouble"] == "expired" or not self.key() else "slow" if self.slow() else "")
+            c["out"] = {"state": early or "sending", "token": token, "text": text.strip(), "at": now(), "checks": 0, "until": s["slow_until"]}
+            self.save_chat(c)  # on disk first, so that a stop in the middle is never taken for "not sent"
+            if early:
+                return early
+            gen, key, page, conv, person = self.gen, self.key(), s["page"], {"id": c["id"], "people": []}, c.get("person")
+            mine = c["out"]
+        mid, problem = None, None
+        try:
+            if not person:  # a chat kept since before the app could reply
+                try:
+                    self.read(key, page, conv)
+                except Trouble as x:
+                    raise Trouble("offline" if x.kind in ("offline", "fb") else x.kind, x.wait, x.code) from None  # nothing was sent yet
+                person = conv.get("person")
+                if not person:
+                    raise Trouble("person")
+            mid = self.post(key, f"{page['id']}/messages", {"recipient": {"id": person}, "messaging_type": "RESPONSE", "message": {"text": text.strip()}})
+        except Trouble as x:
+            problem = x
+        except Exception:
+            traceback.print_exc()
+            problem = Trouble("unknown")
+        with self.lock:
+            c = self.chats.get(key_)
+            if not c:
+                return "gone"
+            if (c.get("last") or {}).get("token") == token:
+                return "ok"  # a check saw it in the chat before the answer came
+            if c.get("out") is not mine:
+                return "gone"
+            if mid:
+                if mid not in [m["id"] for m in c["msgs"]]:
+                    c["msgs"].append({"id": mid, "t": max(now(), c["msgs"][-1]["t"]), "me": True, "text": text.strip(), "kind": "text", "sent": True, "local": True})
+                    M.match(c["msgs"], {mid}, {})
+                self._was_sent(c, token, now())
+                c["new"] = False
+                self.save_chat(c)
+                return "ok"
+            kind = {"offline": "net", "perm": "meta", "rejected": "key", "person": "person", "slow": "slow", "late": "late", "other": "other"}.get(problem.kind, "unknown")
+            if self._mine(gen):
+                if kind == "meta":
+                    self.set(no_send=True)
+                elif kind == "key":
+                    self.set(trouble="expired")
+                elif kind == "slow":
+                    self.slow_down(problem)
+            if problem.code:
+                print(f"Facebook did not send a reply (code {problem.code}).", file=sys.stderr)
+            c["out"].update(state=kind, **({"until": self.state["slow_until"]} if kind == "slow" else {}))
+            self.looked.pop(key_, None)
+            self.save_chat(c)
+            self.wake.set()
+            return kind
+
+    def move(self, c, ids, to, said, number=None):
+        """A person's choice. Later checks only place new messages, so it stays."""
+        self.undo[c["slug"]] = (said, number, {m["id"]: m.get("to") for m in c["msgs"] if m["id"] in ids})
+        for m in c["msgs"]:
+            if m["id"] in ids:
+                m["to"] = to
+        self.save_chat(c)
+
+    def move_back(self, c):
+        _, _, was = self.undo.pop(c["slug"], (None, None, {}))
+        for m in c["msgs"]:
+            if m["id"] in was:
+                m["to"] = was[m["id"]]
         self.save_chat(c)
 
     def mark_done(self, c, done):
@@ -553,13 +789,14 @@ class Facebook:
         if all(m["me"] for m in msgs[end + 1:]):  # nothing new from the customer, so nothing is worth keeping
             end = len(msgs) - 1
         t = msgs[end]["t"]
-        set_cutoff(con, c["id"], t, [m["id"] for m in msgs[:end + 1] if m["t"] == t], db.now().date().isoformat(), auto)
+        set_cutoff(con, c["id"], t, [m["id"] for m in msgs[:end + 1] if m["t"] == t or m.get("local")], db.now().date().isoformat(), auto)
         con.commit()
         self._keep(c, msgs[end + 1:])
 
     def _keep(self, c, msgs):
         if msgs:
-            c.update(msgs=msgs, older=False)
+            c.update(msgs=msgs, older=False, draft="", out=None, last=None)
+            self.undo.pop(c["slug"], None)
             self.save_chat(c)
         else:
             self.drop_chat(c)
@@ -578,9 +815,13 @@ class Facebook:
         cut = cutoffs(con)
         for c in list(self.chats.values()):
             t, ids = cut.get(c["id"], (0, []))
-            left = [m for m in c["msgs"] if m["t"] > t or (m["t"] == t and m["id"] not in ids)]
+            left = [m for m in c["msgs"] if m["t"] >= t and m["id"] not in ids]
             if len(left) < len(c["msgs"]):
                 self._keep(c, left)
+            if left and not any("to" in m for m in left):
+                M.adopt(c, M.of_chat(con, c["id"]))
+                if any("to" in m for m in left):
+                    self.save_chat(c)
 
 
     # ---- restoring a copy of the book ----
@@ -657,9 +898,13 @@ def link(con, chat_id):
 
 
 def set_link(con, chat_id, customer_id):
-    """Orders already saved stay with the customer they were saved for."""
+    """Orders already saved stay with the customer they were saved for, and then no longer count as this chat's."""
     con.execute("INSERT OR IGNORE INTO fb_chat (chat_id) VALUES (?)", (chat_id,))
-    con.execute("UPDATE fb_chat SET order_id=CASE WHEN customer_id=? THEN order_id END, customer_id=? WHERE chat_id=?", (customer_id, customer_id, chat_id))
+    con.execute("UPDATE fb_chat SET customer_id=? WHERE chat_id=?", (customer_id, chat_id))
+
+
+def add_order(con, chat_id, order_id):
+    con.execute("INSERT OR IGNORE INTO fb_chat_order (chat_id, order_id) VALUES (?,?)", (chat_id, order_id))
 
 
 # ---- dates as people read them ----

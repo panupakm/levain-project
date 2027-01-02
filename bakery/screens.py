@@ -244,7 +244,7 @@ def delete_page(app, con, args, form, err):
                          "WHERE o.bake_cycle_id=? ORDER BY o.id", (cid,)).fetchall()
     some = f"{len(orders)} {'order' if len(orders) == 1 else 'orders'}"
     lost = "".join(f"<li>{k} {ONE[w] if k == 1 else w}</li>" for w, k in R.contents(con, cid))
-    listed = "".join(f'<li><a href="/orders/{o["id"]}">{e(o["name"])}</a>: {o["n"] or 0} {"loaf" if o["n"] == 1 else "loaves"}{words[o["status"]]}</li>' for o in orders)
+    listed = "".join(f'<li><a href="/orders/{o["id"]}">#{o["id"]} {e(o["name"])}</a>: {o["n"] or 0} {"loaf" if o["n"] == 1 else "loaves"}{words[o["status"]]}</li>' for o in orders)
     order_part = (f'<h2>{some} will be deleted too</h2><ul>{listed}</ul><p>To keep an order, open it and choose another bake first. Nobody is told anything.</p>'
                   f'<p><label><input type="checkbox" name="orders" value="{len(orders)}" required> Also delete {"this order" if len(orders) == 1 else f"these {some}"}</label></p>') if orders else ""
     return page("Delete bake", f"""<h1>Delete the bake of {e(dates(c))}?</h1>{flag(err)}

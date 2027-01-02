@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from . import db, facebook_screens as B, order_screens as Z, packing_screens as K, prep_screens as W, quality as Q, screens as V
+from . import db, facebook_screens as B, order_screens as Z, packing_screens as K, prep_screens as W, quality as Q, questions as A, screens as V
 from .db import BookError
 from .facebook import Facebook
 
@@ -38,6 +38,9 @@ ROUTES = [(re.compile(p), get, post) for p, get, post in [
     (r"/facebook/setup/([1-5])", B.setup_page, B.setup_post),
     (r"/facebook/disconnect", B.disconnect_page, B.disconnect_post),
     (r"/facebook/stop", B.stop_page, B.stop_post),
+    (A.AT, A.answers_page, A.answers_post),
+    (A.AT + r"/setup/([1-4])", A.guide_page, A.guide_post),
+    (A.AT + "/example", A.example_page, None),
     (r"/more", V.more_page, None),
     (r"/prices", Z.prices_page, Z.prices_post),
     (r"/(orders)/new", Z.new_customer_page, Z.new_customer_post),
@@ -101,7 +104,9 @@ class App:
         self.book, self.backups = book, backups
         self.edit = False  # this request asked to change saved data (?edit=1)
         self.anywhere = anywhere  # --manage-from-any-device: for a private server, where no browser is "this computer"
-        self.local = False  # this request comes from the computer running the app
+        self.local = False  # this request may manage Facebook: it comes from the computer running the app, or anywhere is on
+        self.sender = False  # this request may send a reply. Never true with anywhere: no browser is "this computer" there
+        self.query = {}
         self.lock = threading.Lock()  # one request at a time, so a restore never races a save
         self.fb = Facebook(book, self.lock)
         con = db.connect(book)
@@ -110,7 +115,7 @@ class App:
         finally:
             con.close()
 
-    def handle(self, method, path, form, edit=False, local=False):
+    def handle(self, method, path, form, edit=False, local=False, sender=None, query=()):
         """Returns (status, html, redirect address)."""
         for pattern, get, post in ROUTES:
             m = pattern.fullmatch(path)
@@ -119,7 +124,8 @@ class App:
         else:
             return 404, problem("Page not found", ""), None
         with self.lock:
-            self.edit, self.local = edit, local
+            self.edit, self.local, self.query = edit, local, dict(query)
+            self.sender = not self.anywhere and (local if sender is None else sender)
             self.backups.used()
             status, err, shown = 200, None, {}
             try:
@@ -211,6 +217,7 @@ def make_server(app, host, port):
                 return self.reply(200, data, "image/" + name[1].replace("jpg", "jpeg"), keep=True)
             # Forwarding headers never grant anything; having one is enough to refuse.
             local = on_this_computer(self.client_address[0], host) and not any(h in self.headers for h in ("Forwarded", "X-Forwarded-For", "X-Real-Ip"))
+            sender = local and not app.anywhere
             if app.anywhere:  # the visitor's address says nothing there, so a change must prove that it comes from the app's own page
                 local = method == "GET" or bool(self.headers.get("Origin"))  # one from another site is refused below
             if method == "GET" and path == "/facebook/state":
@@ -238,7 +245,16 @@ def make_server(app, host, port):
                     return self.reply(200, json.dumps(B.key_answer(*app.fb.try_key(form.get("key", "")))), "application/json")
                 if method == "POST" and path == "/facebook/setup/1" and form.get("do") == "next":
                     form["online"] = "1" if app.fb.online() else ""
-                status, body, where = app.handle(method, path, form, "edit=1" in urlsplit(self.path).query.split("&"), local)
+                if method == "POST" and path == "/facebook/live":
+                    return self.reply(200, json.dumps(B.live(app, form, local, sender)), "application/json")
+                chat = re.fullmatch(CHAT + "/send", path)
+                if method == "POST" and chat:
+                    if not sender or not self.headers.get("Origin"):  # one from another site was refused above
+                        return self.reply(403, "A reply can be sent only on the computer running the app.", "text/plain")
+                    app.fb.send(chat[1], form.get("text", ""), form.get("token", ""))
+                    return self.reply(200, json.dumps(B.live(app, {"chat": chat[1], "token": form.get("token", "")}, local, sender)), "application/json")
+                query = dict(parse_qsl(urlsplit(self.path).query))
+                status, body, where = app.handle(method, path, form, query.get("edit") == "1", local, sender, query)
             except Exception:
                 traceback.print_exc()
                 status, where = 500, None

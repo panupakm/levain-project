@@ -1,11 +1,14 @@
-"""Screens for Facebook chats: setup, the chats, and an order next to a chat. Wording follows the design, revision 5."""
-from datetime import date, datetime
+"""Screens for Facebook chats: setup, the chats, and an order next to a chat, and replying. Wording follows the design, revision 5 and R11."""
+import json
+import secrets
+from datetime import date, datetime, timedelta
 
-from . import db, facebook as F, order_screens as Z, orders as O, records as R
+from . import db, facebook as F, matching as M, order_screens as Z, orders as O, questions as A, records as R
 from .db import BookError, STYLE_NAME
+from .questions import DAY_TH, INBOX, LOAF_TH, MONTH_TH
 from .screens import FB, NotAllowed, NotFound, e, page
 
-META, INBOX = "https://developers.facebook.com/apps", "https://business.facebook.com/latest/inbox"
+META = "https://developers.facebook.com/apps"
 RULE = "https://www.facebook.com/business/help/1095661473946872"
 STEPS = ("Before you start", "Create the Meta app", "Connect your Page", "Test with a real message", "Choose chats and finish")
 CHATS, MORE, HOME = ("Chats", "/chats"), ("More", "/more"), ("Facebook Page", "/facebook")
@@ -13,7 +16,7 @@ PERMISSIONS = "pages_messaging\npages_manage_metadata\npages_read_engagement\npa
 TICKS = {"name": ("App name", "Meta does not allow “Facebook” or “FB” in it"), "mail": ("Contact email", "One you read: Meta writes to it"),
          "priv": ("Privacy policy address", "A public web page"), "terms": ("Terms of service address", "A public web page"),
          "icon": ("App icon", "Your own picture, without any Meta logo"), "cat": ("Category", "Choose the closest one"),
-         "why": ("App purpose", "For example: my own shop reads its Page's messages to take orders")}
+         "why": ("App purpose", "For example: my own shop reads and answers its Page's messages to take orders")}
 
 # About automatic deletion (design revision 5, waiting for the owner's OK).
 RULE_90 = f"{F.KEEP_DAYS} days after you mark a chat done, its messages are deleted from this app."
@@ -22,9 +25,6 @@ STILL_90 = f"Done chats are still deleted {F.KEEP_DAYS} days after you marked th
 # Customer-facing wording, confirmed by the owner 2027-01-01. Change it only with his approval.
 ASK = {"en": "To order, please copy this and fill it in:\n\nName:\nPhone number:\nLoaves (type and number):\nDelivery date:\nPick up or delivery:\nAddress, if delivery:",
        "th": "สั่งขนมปัง กรุณาคัดลอกแล้วกรอกข้อมูลค่ะ\n\nชื่อ:\nเบอร์โทร:\nขนมปัง (ชนิดและจำนวน):\nวันที่ต้องการรับ:\nรับเองหรือจัดส่ง:\nที่อยู่ (ถ้าจัดส่ง):"}
-LOAF_TH = {"country": "คันทรีโลฟ", "cranberry": "แครนเบอร์รี", "multigrain": "มัลติเกรน", "cheese": "มิกซ์ชีส"}
-DAY_TH = ("จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์", "อาทิตย์")
-MONTH_TH = ("มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม")
 SEND_TH = {"dropoff": "ส่งตามที่อยู่", "other": "ขนส่งอื่น"}
 
 
@@ -47,12 +47,12 @@ def summary(con, o, lang):
         top = "Thank you. This bake is full, so your order is on our waiting list. We will message you if there is room." if wait else "Thank you. Here is your order:"
         send = name.replace("Bike: ", "Delivery by ").replace(" at home", "") + ("" if pick else f"\nAddress: {o['address']}")
         cost = "" if pick else f"Delivery: {'we will tell you the fee later' if fee is None else f'{fee} THB'}\n"
-        return (f"{top}\n\n{loaves}\nDate: {long(f)}\n{send}\n\nLoaves: {goods} THB\n{cost}Total: {total} THB{' plus delivery' if fee is None else ''}"
+        return (f"{top}\n\nOrder #{o['id']}\n{loaves}\nDate: {long(f)}\n{send}\n\nLoaves: {goods} THB\n{cost}Total: {total} THB{' plus delivery' if fee is None else ''}"
                 + ("" if wait else "\n\nPlease tell us if anything is wrong."))
     top = "ขอบคุณค่ะ รอบนี้เต็มแล้ว เราใส่ชื่อไว้ในรายการรอ และจะแจ้งหากมีที่ว่างค่ะ" if wait else "ขอบคุณค่ะ สรุปรายการสั่งซื้อ:"
     send = "รับเอง" if pick else f"จัดส่ง: {SEND_TH.get(how, name.replace('Bike: ', ''))}\nที่อยู่: {o['address']}"
     cost = "" if pick else f"ค่าส่ง: {'จะแจ้งให้ทราบภายหลัง' if fee is None else f'{fee} บาท'}\n"
-    return (f"{top}\n\n{loaves}\nวันที่: {DAY_TH[f.weekday()]} {f.day} {MONTH_TH[f.month - 1]}\n{send}\n\nค่าขนมปัง: {goods} บาท\n{cost}รวม: {total} บาท{' ไม่รวมค่าส่ง' if fee is None else ''}"
+    return (f"{top}\n\nออเดอร์ #{o['id']}\n{loaves}\nวันที่: {DAY_TH[f.weekday()]} {f.day} {MONTH_TH[f.month - 1]}\n{send}\n\nค่าขนมปัง: {goods} บาท\n{cost}รวม: {total} บาท{' ไม่รวมค่าส่ง' if fee is None else ''}"
             + ("" if wait else "\n\nหากมีข้อมูลผิด กรุณาแจ้งเราได้เลยค่ะ"))
 
 
@@ -206,7 +206,7 @@ def connection(app, con, full=False):
 def orders_card(app, con):
     """On Orders: an invitation, where setup stands, or a broken connection."""
     fb, s = app.fb, app.fb.state
-    told = steer(app)
+    told = steer(app) + A.reminder(app, con)
     if fb.moved(con) or (s["ready"] and s["trouble"] == "expired"):
         return told + connection(app, con)
     if s["ready"]:
@@ -233,10 +233,10 @@ def settings_page(app, con, args, form, err):
             n = place(s)
             body = f"<p>Setup is at step {n} of 5: {STEPS[n - 1]}.</p>" + acts(go(f"/facebook/setup/{n}", "Continue setup"), go("/facebook/stop", "Stop setup", "button quiet"))
         else:
-            body = ("<p>Customers message your Page. The app shows those messages next to an order form, and you save each order.</p><ul><li>The app only reads messages. It never replies for you.</li>"
+            body = ("<p>Customers message your Page. The app shows those messages next to an order form, and you save each order.</p><ul><li>Levain sends a reply only when you press Send.</li>"
                     "<li>Setup has five steps. You can stop and come back.</li><li>Meta, which runs Facebook, may have to approve it first. It approves only registered businesses, so setup may not be possible for every shop.</li></ul>"
                     + acts(go("/facebook/setup/1", "Start setup")))
-        return page("Facebook Page", top + body, crumbs, "/facebook")
+        return page("Facebook Page", f"{top}{body}{questions_link()}", crumbs, "/facebook")
     if s["ready"] and (not s["trouble"] or fb.slow()):
         state = f'<div class="card"><p class="ok"><strong>Connected to {e(s["page"]["name"])}</strong></p><div id="fbconn">{connection(app, con, True)}</div></div>'
     else:
@@ -251,10 +251,15 @@ def settings_page(app, con, args, form, err):
     n, day = s["auto"] or (0, "")
     last = f"{n} {'chat' if n == 1 else 'chats'} on {short(day)}" if n else "none yet"
     return page("Facebook Page", f"""{top}{state}<h2>Chats on phones</h2>{phones}
+<h2>Replies</h2><p>Levain sends a reply only when you press Send.</p>{questions_link()}
 <h2>Order form for customers</h2><p class="dim">Paste this into your Page's replies.</p>{template(app)}
 <h2>Old chats</h2><p>{RULE_90} If the customer writes again, or you move the chat to To do, the count stops.</p><p>To do chats are never deleted automatically. Orders, customers and everything on Facebook stay.</p>
 <p class="dim">Last automatic deletion: {last}.</p>
 <h2>Connection</h2>{link}{watch(app) if s["ready"] else ""}""", crumbs, "/facebook")
+
+
+def questions_link():
+    return f"<h2>Questions in Messenger</h2><p>New customers can tap a question and get the answer at once.</p><p>{go(A.AT, 'Questions in Messenger', 'button quiet')}</p>"
 
 
 def phone_switch(app, hint):
@@ -391,7 +396,7 @@ def step_1(app):
     past = app.fb.state["past"] > 0
     where = "" if app.anywhere else ('<p class="ok">You are on the computer running the app</p>' if app.local
              else '<p class="err">You are on a phone. You can read along here, but steps 3 to 5 must be done on the computer running the app.</p>')
-    return f"""<p>Your Page's messages will appear in this app, next to an order form. The app only reads messages. It never replies, and you save every order.</p>
+    return f"""<p>Your Page's messages will appear in this app, next to an order form. Levain sends a reply only when you press Send, and you save every order.</p>
 <p id="online" role="status"{' data-ok="The app can reach Facebook" data-no="The app cannot reach Facebook. Try again in a minute."' if app.anywhere else ""}>Checking the internet…</p>{where}<form method="post">{tick("manage", "I manage the shop's Facebook Page", on=past)}{tick("sign", "I can sign in to the Facebook account that manages it", on=past)}
 <div class="note"><p><strong>This may not work for every shop.</strong> Meta, which runs Facebook, may have to approve it first, and it approves only registered businesses. Step 4 shows whether you need that. You can stop at any time, and adding orders by hand works as usual.</p></div>
 {acts('<button name="do" value="next">Continue</button>')}</form>"""
@@ -506,7 +511,7 @@ def step_4(app):
     if t in ("appr", "applied"):
         steps = f"""<p>{out(META, "Open your app at Meta")}</p><ol class="how"><li><strong>Ask for Advanced Access</strong> to each permission below. Look for App Review, or the permissions of your Messenger use case.</li>
 <li><strong>Verify your business.</strong> This comes with Advanced Access. The business must be registered with the local authorities. Someone who manages it at Meta does this, and Meta asks for documents.</li>
-<li><strong>Answer Meta's review</strong>, if it asks for one. Say the app only reads your own Page's messages to take orders.</li></ol>
+<li><strong>Answer Meta's review</strong>, if it asks for one. Say the app reads and answers your own Page's messages to take orders.</li></ol>
 <div class="field"><label for="perm">Permissions to ask for</label><textarea id="perm" class="perm" readonly rows="5" spellcheck="false">{PERMISSIONS}</textarea><p class="dim">Meta may show some of these as already included.</p></div>{acts(copy("perm", "Copy list"))}"""
         if t == "appr":
             return f"""<h2>Ask Meta for approval</h2><p>The key works and the Meta app is published, but customers' messages are still not getting through. Meta probably has to allow it. Meta calls this <strong>Advanced Access</strong>.</p>
@@ -642,11 +647,10 @@ def get_chat(app, key):
 
 
 def about_link(con, c):
-    """(customer, order) this chat belongs to."""
+    """(customer, latest order) this chat belongs to."""
     k = F.link(con, c["id"])
     who = Z.get_customer(con, k["customer_id"]) if k and k["customer_id"] else None
-    o = O.order(con, k["order_id"]) if who and k["order_id"] else None
-    return who, o if o and o["status"] != "cancelled" else None
+    return who, next(reversed(M.of_chat(con, c["id"])), None)
 
 
 def order_text(con, o):
@@ -655,6 +659,18 @@ def order_text(con, o):
 
 def said(m):
     return m["text"] if m["kind"] == "text" else "Sent a photo" if m["kind"] == "photo" else "Sent something this app cannot show"
+
+
+def order_line(con, o):
+    return f"#{o['id']} · {O.loaves_text(O.lines(con, o['id']))}, {short(o['delivery_date'])}" + (" (waiting)" if o["status"] == "waiting" else "")
+
+
+def bubble(app, c, m, extra=""):
+    """One message. extra: what the chat adds below it."""
+    shop = e((app.fb.state["page"] or {}).get("name") or "You")
+    who = (shop + (", automatic answer" if m.get("auto") else "")) if m["me"] else e(c["name"])
+    text = e(m["text"]) if m["kind"] == "text" else said(m) + ". Open Messenger to see it."
+    return f'<li{" class=us" if m["me"] else ""}><small>{who}, {F.stamp(m["t"], True)}{". Sent" if m.get("sent") else ""}</small>{text}{extra}</li>'
 
 
 def hidden_page():
@@ -684,7 +700,7 @@ def chats_page(app, con, args, form, err):
     fb, s, done = app.fb, app.fb.state, bool(args[0])
     if not may_read(app):
         return hidden_page()
-    head = f'{Z.order_tabs("/chats")}<h1>Chats</h1>{steer(app)}'
+    head = f'{Z.order_tabs("/chats")}<h1>Chats</h1>{steer(app)}{A.reminder(app, con)}'
     moved = fb.moved(con)
     if not s["ready"] and not fb.chats and not moved:
         return page("Chats", f"{head}<p>Connect your Facebook Page to see its chats here.</p><p>{go('/facebook', 'Set it up')}</p>", at="/orders")
@@ -698,14 +714,16 @@ def chats_page(app, con, args, form, err):
     for c in rows:
         if c["todo"] == done:
             continue
-        who, o = about_link(con, c)
-        last = c["msgs"][-1]
-        line = f"Order: {order_text(con, o)}" if o else f"Customer: {who['name']}" if who else "Not linked to a customer"
+        who, _ = about_link(con, c)
+        last, opened = c["msgs"][-1], [o for o in M.of_chat(con, c["id"]) if M.is_open(o)]
+        line = (f"Order{'s' if len(opened) > 1 else ''}: {', '.join('#' + str(o['id']) for o in opened)}" if opened
+                else f"Customer: {who['name']}" if who else "Not linked to a customer")
+        tag = {"ask": '<span class="tag">Which order?</span>', "looks": '<span class="tag">Looks like an order</span>'}.get(M.state(c, opened), "")
         gone = "" if c["todo"] else f"<small>Will be deleted {short(str(F.due(c)))}</small>"
         new = ' <span class="count">New</span>' if c["new"] else ""
         text = ("You: " if last["me"] else "") + ", ".join(said(last).split("\n"))
         items += (f'<li{" class=new" if c["new"] else ""}><a href="/chats/{c["slug"]}"><span class="g"><span class="who">{e(c["name"])}</span>{new}'
-                  f'<span class="snip">{e(text)}</span><small>{e(line)}</small>{gone}</span><span class="when">{F.stamp(last["t"])}</span></a></li>')
+                  f'<span class="snip">{e(text)}</span>{tag}<small>{e(line)}</small>{gone}</span><span class="when">{F.stamp(last["t"])}</span></a></li>')
     if rows:
         body = (f'<div class="seg" role="group" aria-label="Which chats to show"><a href="/chats"{"" if done else " aria-current=true"}>To do ({sum(c["todo"] for c in rows)})</a>'
                 f'<a href="/chats/done"{" aria-current=true" if done else ""}>Done</a></div>')
@@ -755,14 +773,224 @@ def who_is(app, con, c, form, err):
     return f"<h2>Who is {e(c['name'])}?</h2><p>Choose once. The app remembers this chat's customer.</p>{new if err else ''}{offer}{search}{'' if err else new}{back}"
 
 
-def chat_order(con, c, who, form, err):
+def chat_order(con, c, who, form, err, opened=(), chosen=""):
+    """chosen: the messages this order is for; without it, every message that has no order yet."""
     theirs = [m for m in c["msgs"] if not m["me"]]
     last, had = said(theirs[-1]) if theirs else "", {}
     for o in con.execute("SELECT o.*, b.bake_date FROM \"order\" o JOIN bake_cycle b ON b.id=o.bake_cycle_id WHERE o.customer_id=? AND o.status<>'cancelled' ORDER BY o.id", (who["id"],)):
         had[o["bake_date"]] = (f"<p><strong>Already ordered for this bake:</strong> {e(order_text(con, o))}.</p><p>To add loaves to it, change that order instead of saving a second one.</p>"
                                f"<p>{go('/orders/' + str(o['id']) + '?edit=1', 'Change that order', 'button quiet')}</p>")
     told = f'<details class="phoneonly"{" open" if len(last) > 60 else ""}><summary>Their last message</summary><p class="only card">{e(last)}</p></details>' if last else ""
-    return f'<h2>Order for {e(who["name"])}</h2><p>{go("?edit=1#order", "Wrong customer? Change", "button quiet")}</p>{told}{Z.order_form(con, who, form, err, had=had)}'
+    top = (f"<h2>New order</h2><p>For {e(who['name'])}. This does not change the other orders.</p><p>{go('?#order', 'Cancel', 'button quiet')}</p>" if opened else f"<h2>Order for {e(who['name'])}</h2>")
+    body = Z.order_form(con, who, form, err, had=had).replace('<input type="hidden" name="token"', f'<input type="hidden" name="for" value="{e(chosen)}"><input type="hidden" name="token"', 1)
+    return f'{top}<p>{go("?edit=1#order", "Wrong customer? Change", "button quiet")}</p>{told}{body}'
+
+
+def hashed(m):
+    """A short name for a message, for forms and addresses."""
+    return F.slug(m["id"])[:10]
+
+
+def move_form(con, k, ms, h, offer):
+    """Tick boxes for one group of messages, and where they go."""
+    ticks = "".join(f'<label class="tickmsg"><input type="checkbox" name="m_{hashed(m)}" value="1" checked><span>{e(said(m))}<small>{F.stamp(m["t"], True)}</small></span></label>' for m in ms)
+    to = [(o["id"], e(order_line(con, o))) for o in offer if o["token"] != h] + [("new", "New order")] + ([] if h == M.NOT else [("x", "Not about an order")])
+    places = "".join(f'<label class="tickmsg"><input type="radio" name="to" value="{v}"><span>{t}</span></label>' for v, t in to)
+    return (f'<form class="card" method="post" data-move="{k}" hidden><input type="hidden" name="do" value="move"><h3>Move messages</h3><fieldset><legend>Which messages?</legend>{ticks}</fieldset>'
+            f'<fieldset><legend>Move to</legend>{places}</fieldset><p class="err" role="alert" hidden></p>{acts("<button>Move</button>", """<button type="button" class="quiet" data-moving="">Cancel</button>""")}</form>')
+
+
+def talk(app, con, c):
+    """The messages, grouped by order once the chat has an open one."""
+    all_ = M.of_chat(con, c["id"])
+    orders = {o["token"]: o for o in all_}
+    opened = [o for o in all_ if M.is_open(o)]
+    looks = [m for m in c["msgs"] if M.looks_like_order(m) and m.get("to") in (None, M.ASK)]
+    free = [m for m in looks if m.get("to") is None]
+
+    def line(m):
+        extra = ""
+        if m in looks:
+            extra = '<span class="tag">Looks like an order</span>'
+            if m is (free or [None])[-1]:
+                extra += '<button type="button" class="quiet phoneonly" data-tab="order">Create order</button>' if not opened else f'<a class="button quiet phoneonly" href="?new=1&amp;for={hashed(m)}#order">Create order</a>'
+        return bubble(app, c, m, extra)
+
+    if not opened:
+        return f'<ul class="msgs">{"".join(line(m) for m in c["msgs"])}</ul>'
+    offer = opened + [o for o in all_ if not M.is_open(o)][-3:]  # an older order can still be the right one
+    out = ""
+    for k, (h, ms) in enumerate(M.groups(c["msgs"], orders, opened)):
+        msgs = f'<ul class="msgs">{"".join(line(m) for m in ms)}</ul>'
+        mine = [m for m in ms if not m.get("auto")]
+        if not mine:
+            out += msgs
+            continue
+        form = move_form(con, k, mine, h, offer)
+        if h == M.ASK:
+            n = len(mine)
+            ids = "".join(f'<input type="hidden" name="m_{hashed(m)}" value="1">' for m in mine)
+            picks = "".join(f'<button class="quiet" name="to" value="{v}">{t}</button>' for v, t in [(o["id"], e(order_line(con, o))) for o in opened] + [("new", "New order"), ("x", "Not about an order")])
+            some = f'<p><button type="button" class="quiet" data-moving="{k}">Choose one by one</button></p>' if n > 1 else ""
+            out += (f'<section class="grp ask"><div class="gh"><h3>Which order?<small>Levain could not tell. Choose one for {f"these {n} messages" if n > 1 else "this message"}.</small></h3></div>{msgs}'
+                    f'<div data-shown="{k}"><form method="post"><input type="hidden" name="do" value="move">{ids}<div class="choice">{picks}</div></form>{some}</div>{form}</section>')
+            continue
+        title = f"Order {e(order_line(con, orders[h]))}" if h in orders else "Not about an order" if h == M.NOT else ""
+        out += (f'<section class="grp{" on" if h in orders else ""}"><div class="gh">{f"<h3>{title}</h3>" if title else "<span></span>"}'
+                f'<button type="button" class="quiet" data-moving="{k}" data-shown="{k}">Move<span class="sr"> these messages to another order</span></button></div><div data-shown="{k}">{msgs}</div>{form}</section>')
+    return out
+
+
+# ---- replying ----
+
+def mode(app, c):
+    """"send", or why this page can only copy."""
+    s = app.fb.state
+    if not app.sender:
+        return "away" if app.anywhere else "phone"
+    return "meta" if s["no_send"] else "off" if not s["ready"] else "send" if F.now() < app.fb.reply_by(c) else "late"
+
+
+def time_left(app, c, how):
+    """The line above the box: how long Facebook still takes a reply, or why it is copied instead."""
+    name = e(c["name"])
+    why = {"phone": "To send from Levain, use the computer running it. Here you can copy a reply and send it in Messenger.",
+           "late": f"Facebook's 24-hour limit has passed, so Levain cannot send. Copy your reply and try in Messenger, or wait until {name} writes again.",
+           "meta": "Meta does not let Levain send replies. Copy your reply, then send it in Messenger.",
+           "off": "Your Page is not connected, so Levain cannot send. Copy your reply, then send it in Messenger.",
+           "away": "Levain cannot send from here. Copy your reply, then send it in Messenger."}.get(how)
+    if why:
+        return f'<p class="left">{why}</p>'
+    until = app.fb.reply_by(c)
+    left, day = until - F.now(), "today" if F.local(until).date() == db.now().date() else "tomorrow"
+    hours = round(left / 3600)
+    if left < 7200:
+        n = max(1, left // 60)
+        return f'<p class="left soon">Reply by {F.clock(until)} {day}. {n} {"minute" if n == 1 else "minutes"} left.</p>'
+    return f'<p class="left dim">You can reply until {F.clock(until)} {day}. About {hours} hours left.</p>'
+
+
+def outcome(app, c, token):
+    """(state, what to say about the latest press of Send)."""
+    if (c.get("last") or {}).get("token") == token:
+        return "ok", f'<p class="ok" role="status">Sent at {F.clock(c["last"]["at"])}.</p>'
+    o = c.get("out")
+    if not o or o["state"] == "slow" and o.get("until", 0) <= F.now() or o["state"] == "key" and app.fb.state["ready"] and app.fb.state["trouble"] != "expired":
+        return "", ""
+    here = "Your text is still here."
+    say = {"sending": ("", ""),
+           "unknown": ("We do not know if this was sent", "The connection dropped. Levain is checking the chat. Please do not send it again yet."),
+           "lost": ("Probably not sent", "Levain checked the chat twice and your reply is not there. Look in Messenger before you send it again."),
+           "meta": ("Not sent: Meta does not let Levain reply", f"{here} Copy it, then send it in Messenger."),
+           "person": ("Not sent: Facebook cannot reach this person now", f"They may have blocked the Page or closed their account. {here}"),
+           "slow": ("Not sent: Facebook asked us to slow down", f"{here} Try again at about {F.clock(o.get('until') or F.now())}."),
+           "key": ("Not sent: Facebook no longer accepts the key", f"{here} Connect again, then press Send."),
+           "net": ("Not sent: no internet", f"{here} Press Send when the internet is back."),
+           "late": ("Not sent: Facebook's 24-hour limit has passed", here),
+           "long": (f"Not sent: longer than {F.LONGEST:,} characters", f"{here} Make it shorter, or send it in two parts."),
+           "other": ("Not sent: Facebook refused this message", f"{here} Copy it, then send it in Messenger.")}[o["state"]]
+    more = f"<p>{go('/facebook/setup/3', 'Connect again', 'button quiet')}</p>" if o["state"] == "key" else ""
+    return o["state"], warn(say[0], say[1], more) if say[0] else ""
+
+
+def reply_state(app, c, token):
+    """Everything in the reply box that can change while it is open. app.js puts it on the page."""
+    how = mode(app, c)
+    state, told = outcome(app, c, token)
+    if how != "send" and state in ("meta", "late") or how == "phone" and state != "ok":
+        told = told if how == "meta" else ""
+    send = lambda label, cls="", off=False: f'<button type="button" id="send" class="{cls}"{" disabled" if off else ""}>{label}</button>'
+    inbox = out(INBOX, "Open Messenger")
+    if state in ("sending", "unknown"):
+        buttons = send("Sending…" if state == "sending" else "Checking…", off=True)
+    elif how != "send" or state in ("meta", "other"):
+        buttons = f'<button type="button" id="copyreply">Copy reply</button>{inbox}'
+    elif state == "lost":
+        buttons = inbox + send("Send again", "quiet")
+    else:
+        buttons = send("Send") + (inbox if state == "person" else "")
+    return {"mode": how, "state": state, "left": "" if how == "meta" and state == "meta" else time_left(app, c, how), "note": told, "acts": buttons,
+            "label": f"Reply to {e(c['name'])}" if how == "send" else "Write a reply to copy", "at": (c.get("out") or {}).get("at", 0),
+            "next": secrets.token_hex(8) if state == "ok" else ""}
+
+
+def live(app, form, local, sender):
+    """A chat open on a screen says so about every 10 seconds, hands over what was typed, and hears what changed."""
+    with app.lock:
+        app.local, app.sender = local, sender
+        c = app.fb.chats.get(form.get("chat", ""))
+        if not c or not may_read(app):
+            return {"v": app.fb.v}
+        if "draft" in form:
+            app.fb.keep_draft(c, form["draft"].replace("\r\n", "\n"))
+        if form.get("watching") == "1":
+            app.fb.viewing[c["slug"]] = F.now()
+        return {"v": app.fb.v, "reply": reply_state(app, c, form.get("token", ""))}
+
+
+def quick_answers(app, con, c, opened):
+    def texts(lang):
+        return {"How to order": ASK[lang], "Next batch": A.next_batch(con, lang), "Loaf types": A.loaves(con, lang), **{f"Summary of #{o['id']}": summary(con, o, lang) for o in opened}}
+    both, at = {k: texts(k) for k in ("en", "th")}, app.fb.state["tlang"]
+    langs = "".join(f'<button type="button" data-lang="{k}"{" aria-current=true" if k == at else ""}{" lang=th" if k == "th" else ""}>{t}</button>' for k, t in (("en", "English"), ("th", "ไทย")))
+    picks = "".join(f'<button type="button" class="quiet" data-quick="{k}">{k}</button>' for k in both["en"])
+    return (f'<details id="qa" data-texts="{e(json.dumps(both, ensure_ascii=False))}"><summary>Quick answers</summary><p class="dim">Puts the text in the box. Nothing is sent until you press <span id="qasend">{"Send" if mode(app, c) == "send" else "Send in Messenger"}</span>.</p>'
+            f'<div class="seg" role="group" aria-label="Language of quick answers">{langs}</div><div class="quick">{picks}</div></details>')
+
+
+def reply_box(app, con, c, opened=(), text=None, lang=""):
+    """One box for sending or copying. text: an order summary, on the page after saving."""
+    token = (c.get("out") or {}).get("token") or secrets.token_hex(8)
+    r, whole = reply_state(app, c, token), text is not None
+    if r["state"] == "ok":
+        token = secrets.token_hex(8)
+        r = reply_state(app, c, token)
+    if whole and r["state"] in ("sending", "unknown", "lost"):
+        text = c["out"]["text"]  # the reply that is still in doubt, and nothing else, can be sent again
+    label = "Order summary, you can edit it before " + ("sending" if r["mode"] == "send" else "copying") if whole else r["label"]
+    big = ' class="sumtext"' if whole else ""
+    lock = " readonly" if r["state"] in ("sending", "unknown") else ""
+    theirs = next((m for m in reversed(c["msgs"]) if not m["me"]), None)
+    return (f'<section class="reply" id="reply" aria-label="Reply" data-chat="{c["slug"]}" data-token="{token}" data-mode="{r["mode"]}" data-state="{r["state"]}"{" data-whole=1" if whole else ""} data-wrote="{hashed(theirs) if theirs else ""}">'
+            f'{"" if whole else f"""<label for="box" id="rlabel">{label}</label>"""}<div id="rleft">{r["left"]}</div><div id="rwrote" role="status"></div><div id="rnote">{r["note"]}</div>'
+            f'{f"""<label for="box">{label}</label>""" if whole else ""}<textarea id="box"{big}{f" lang={lang}" if lang else ""}{lock}>\n{e(text if whole else c.get("draft", ""))}</textarea>'
+            f'<p class="err" id="rerr" role="alert" hidden></p><div class="acts" id="racts">{r["acts"]}</div>{"" if whole else quick_answers(app, con, c, opened)}</section>')
+
+
+def live_line(app):
+    s = app.fb.state
+    if not s["ready"]:
+        return ""
+    if app.fb.slow():
+        return '<span class="dim">Facebook asked us to slow down. New messages will be late, not lost.</span>'
+    if s["trouble"]:
+        return ""  # the top of the page says what is wrong
+    return (f'<span class="dim" data-live>New messages show within about {F.LIVE} seconds.</span><span class="dim" data-paused hidden>Checking is paused because you have been away for 10 minutes.</span>'
+            '<button type="button" class="quiet" data-paused data-wake hidden>Check now</button>')
+
+
+def news(app, c):
+    """The latest message from the customer, and the latest the shop wrote elsewhere, for the note above the box."""
+    theirs = next((m for m in reversed(c["msgs"]) if not m["me"]), None)
+    ours = next((m for m in reversed(c["msgs"]) if m["me"] and not m.get("sent") and not m.get("auto")), None)
+    row = lambda m: [hashed(m), F.clock(m["t"])] if m else ["", ""]
+    return f'<div id="news" hidden data-name="{e(c["name"])}" data-theirs="{" ".join(row(theirs))}" data-ours="{" ".join(row(ours))}"></div>'
+
+
+# ---- a chat ----
+
+def orders_side(con, opened):
+    items = "".join(f'<li><strong>#{o["id"]}</strong><br>{e(O.loaves_text(O.lines(con, o["id"])))}<br><span class="dim">Delivery {short(o["delivery_date"])}{" (waiting)" if o["status"] == "waiting" else ""}</span>'
+                    f'{acts(go("/orders/" + str(o["id"]), "Open order", "button quiet"))}</li>' for o in opened)
+    return f'<h2>Orders in this chat</h2><ul class="orders-in">{items}</ul><p>{go("?new=1#order", "New order", "button quiet")}</p>'
+
+
+def undo_note(app, c):
+    u = app.fb.undo.get(c["slug"])
+    if not u:
+        return ""
+    open_ = go(f"/orders/{u[1]}", "Open order", "button quiet") if u[1] else ""
+    return f'<div class="note" role="status"><p>{e(u[0])}</p>{acts(open_, act("unmove", "Undo", "quiet"))}</div>'
 
 
 def chat_page(app, con, args, form, err):
@@ -776,30 +1004,66 @@ def chat_page(app, con, args, form, err):
         fb.save_chat(c)
         set_menu(app, con)
     who, _ = about_link(con, c)
+    opened = [o for o in M.of_chat(con, c["id"]) if M.is_open(o)]
     name, k, top = e(c["name"]), F.link(con, c["id"]), ""
     if k and k["cut_t"] is not None:
         gone = f"The earlier messages were deleted from this app on {short(k['cut_on'])}, {F.KEEP_DAYS} days after you marked the chat done." if k["cut_auto"] else f"You deleted the earlier messages from this app on {short(k['cut_on'])}."
         top = f'<p class="note">{gone} They are still in Messenger.</p>'
     elif c["older"]:
         top = '<p class="note">Older messages are not shown. Facebook only lets the app read the latest 20 in each chat.</p>'
-    us = e((fb.state["page"] or {}).get("name") or "You")
-    msgs = "".join(f'<li{" class=us" if m["me"] else ""}><small>{us if m["me"] else name}, {F.stamp(m["t"], True)}</small>{e(m["text"]) if m["kind"] == "text" else said(m) + ". Open Messenger to see it."}</li>' for m in c["msgs"])
     wipe = (f'<p class="wipe">{go("/chats/" + c["slug"] + "/delete", "Delete these messages", "button quiet")}</p>' if app.local
             else '<p class="dim wipe">To delete these messages from the app, open this chat on the computer running it.</p>')
     mark = act("done", "Mark as done", "quiet") if c["todo"] else act("undone", "Move to To do", "quiet")
     count = RULE_90 if c["todo"] else f"Marked done on {F.day(c['done_at'])}. The messages will be deleted from this app on {short(str(F.due(c)))}. To keep them, move the chat to To do."
-    make = who_is(app, con, c, form, err) if not who or app.edit or form.get("do") in ("link", "add") else chat_order(con, c, who, form, err)
-    return page(c["name"], f"""<h1>{name}</h1><div id="fbconn">{connection(app, con)}</div>
-<div class="seg phoneonly" role="group" aria-label="Show messages or order"><button type="button" data-tab="chat">Messages</button><button type="button" data-tab="order">Order</button></div>
-<div class="pair" data-show="{"order" if err else "chat"}"><section class="talk" aria-label="Messages"><h2 class="wideonly">Messages</h2>{top}<ul class="msgs" id="msgs">{msgs}</ul>{acts(out(INBOX, "Open Messenger"), mark)}<p class="dim">{count}</p>
-<p class="dim">Reply in Messenger. This app cannot send messages.</p><p class="phoneonly"><button type="button" data-tab="order">Create order</button></p>{wipe}</section>
+    moving, asked = form.get("do") == "move", app.query.get("new") == "1"
+    saving = bool(err) and not moving
+    if not who or app.edit or form.get("do") in ("link", "add"):
+        make = who_is(app, con, c, form, err)
+    elif opened and not asked and not saving:
+        make = orders_side(con, opened)
+    else:
+        make = chat_order(con, c, who, {} if moving else form, "" if moving else err, opened, app.query.get("for", ""))
+    messenger = f'<span id="inbox"{"" if mode(app, c) == "send" else " hidden"}>{out(INBOX, "Open Messenger")}</span>'
+    return page(c["name"], f"""<h1>{name}</h1><div id="fbconn">{connection(app, con)}</div>{undo_note(app, c)}{refused(err) if moving else ""}
+<div class="seg phoneonly" role="group" aria-label="Show messages or order"><button type="button" data-tab="chat">Messages</button><button type="button" data-tab="order">{"Orders" if len(opened) > 1 else "Order"}</button></div>
+<div class="pair" data-show="{"order" if saving or asked else "chat"}"><section class="talk" aria-label="Messages"><h2 class="wideonly">Messages</h2><div class="acts live"><span id="live">{live_line(app)}</span><button type="button" class="quiet phoneonly" data-write>Write a reply</button></div>{top}
+<div id="msgs">{talk(app, con, c)}</div>{news(app, c)}<p class="sr" id="heard" role="status"></p>{reply_box(app, con, c, opened)}{acts(messenger, mark)}<p class="dim">{count}</p>{wipe}</section>
 <section class="make" aria-label="Order">{make}</section></div>{watch(app) if fb.state["ready"] else ""}""", [CHATS, (c["name"], None)], "/orders")
+
+
+def picked(c, form):
+    return {m["id"] for m in c["msgs"] if not m.get("auto") and form.get("m_" + hashed(m)) == "1"}
+
+
+def move_post(app, con, c, form):
+    """Which order some messages belong to. Nothing in the order changes."""
+    here, ids, to = f"/chats/{c['slug']}", picked(c, form), form.get("to")
+    if not ids:
+        raise BookError("Tick at least one message.")
+    if not to:
+        raise BookError("Choose where to move them.")
+    if to == "new":
+        app.fb.move(c, ids, M.ASK, f"Save the new order to link {'this message' if len(ids) == 1 else 'these messages'} to it.")
+        return f"{here}?new=1&for={'.'.join(hashed(m) for m in c['msgs'] if m['id'] in ids)}#order"
+    if to == "x":
+        app.fb.move(c, ids, M.NOT, "Marked as not about an order.")
+        return here
+    o = next((o for o in M.of_chat(con, c["id"]) if str(o["id"]) == to), None)
+    if not o:
+        raise BookError("That order is no longer in this chat. Choose again.")
+    app.fb.move(c, ids, o["token"], f"Linked to #{o['id']}. The order itself has not changed.", o["id"])
+    return here
 
 
 def chat_post(app, con, args, form):
     need_chats(app)
     c, fb, do = get_chat(app, args[0]), app.fb, form.get("do")
     here = f"/chats/{c['slug']}"
+    if do == "move":
+        return move_post(app, con, c, form)
+    if do == "unmove":
+        fb.move_back(c)
+        return here
     if do in ("done", "undone"):
         fb.mark_done(c, do == "done")
         if do == "undone":
@@ -812,24 +1076,45 @@ def chat_post(app, con, args, form):
         if do == "link" and not form.get("use"):
             raise BookError("Choose the customer first.")
         F.set_link(con, c["id"], O.add_customer(con, form if do == "add" else {"use": form["use"]}))
+        fb.undo.pop(c["slug"], None)
         return here + "#order"
     who, _ = about_link(con, c)
     if not who:
         raise BookError("Choose the customer first.")
     bakes = {r["bake_date"] for r in con.execute("SELECT bake_date FROM bake_cycle")}
     oid = O.save_order(con, who["id"], {**form, "channel": "facebook"})
-    con.execute("UPDATE fb_chat SET order_id=? WHERE chat_id=?", (oid, c["id"]))
-    bake = R.cycle(con, O.order(con, oid)["bake_cycle_id"])["bake_date"]
+    o = O.order(con, oid)
+    if oid not in [x["id"] for x in M.of_chat(con, c["id"])]:  # not the second press of the same button
+        F.add_order(con, c["id"], oid)
+        chosen = set(form.get("for", "").split(".")) - {""}
+        M.saved(c["msgs"], o["token"], {m["id"] for m in c["msgs"] if hashed(m) in chosen} if chosen else None)
+        fb.undo.pop(c["slug"], None)
+        fb.save_chat(c)
+    bake = R.cycle(con, o["bake_cycle_id"])["bake_date"]
     fb.flash = None if bake in bakes else (f"A new bake on {long(bake)} was added for it.", None)
     return f"{here}/saved/{oid}"
+
+
+def order_messages(app, con, o):
+    """On an order's own page: what was written about it. Read only."""
+    chat = con.execute("SELECT chat_id FROM fb_chat_order WHERE order_id=?", (o["id"],)).fetchone()
+    if not chat or not may_read(app):
+        return ""
+    c, head = app.fb.chats.get(F.slug(chat[0])), "<h2>Messages about this order</h2>"
+    if not c:
+        return f'{head}<p class="card">The messages were deleted from this app. The order stays.</p>'
+    if o["id"] not in [x["id"] for x in M.of_chat(con, chat[0])]:
+        return ""
+    msgs = "".join(bubble(app, c, m) for m in c["msgs"] if m.get("to") == o["token"])
+    return (f'{head}{f"""<ul class="msgs">{msgs}</ul>""" if msgs else ""}{acts(go("/chats/" + c["slug"], "Open chat", "button quiet"))}'
+            '<p class="dim">To move a message to another order, open the chat.</p>')
 
 
 def saved_page(app, con, args, form, err):
     if not may_read(app):
         return hidden_page()
     c, o = get_chat(app, args[0]), Z.get_order(con, args[1])
-    k = F.link(con, c["id"])
-    if not k or k["order_id"] != o["id"]:
+    if o["id"] not in [x["id"] for x in M.of_chat(con, c["id"])]:
         raise NotFound
     bake, lang, name = long(R.cycle(con, o["bake_cycle_id"])["bake_date"]), app.fb.state["lang"], e(c["name"])
     extra, app.fb.flash = app.fb.flash, None
@@ -838,9 +1123,11 @@ def saved_page(app, con, args, form, err):
         top = warn("Not in the bake plan", f"There was no room in the bake on {bake}. The order is on the waiting list. The customer has not been told.")
     else:
         top = f'<p class="ok">{e(O.loaves_text(O.lines(con, o["id"])))}, for delivery on {long(o["delivery_date"])}. {e(extra[0]) if extra else f"It is in the bake on {bake}."}</p>'
-    return page("Order saved", f"""<h1 data-focus>{"Saved as waiting" if wait else "Order saved"}</h1>{top}<h2>Tell {name}</h2><p>Nothing has been sent. Copy this summary, then paste it in Messenger.</p>{languages(lang, "Summary language")}
-<div class="field"><label for="st">Summary, you can edit it before copying</label><textarea id="st" class="sumtext" lang="{lang}">{e(summary(con, o, lang))}</textarea></div>{acts(copy("st", "Copy summary", ""), out(INBOX, "Open Messenger"))}
-<p class="dim">In Messenger, find the chat named {name}.</p><div class="card"><h2>Replied to the customer?</h2>{acts(act("done", "Mark chat as done", "quiet", f"/chats/{c['slug']}"), go("/chats", "Back to chats", "button quiet"))}<p class="dim">{RULE_90} The order stays.</p></div>""",
+    sent = next((m for m in reversed(c["msgs"]) if m.get("sent") and f"#{o['id']}\n" in m["text"] and m.get("to") == o["token"]), None)
+    told = f'<p class="ok">You sent a summary of this order at {F.clock(sent["t"])}.</p>' if sent else '<p id="unsent">Nothing has been sent yet.</p>'
+    return page("Order saved", f"""<h1 data-focus>Order #{o["id"]} saved{" as waiting" if wait else ""}</h1>{top}<h2>Tell {name}</h2>{told}{languages(lang, "Summary language")}
+{reply_box(app, con, c, text=summary(con, o, lang), lang=lang)}<p class="dim">In Messenger, find the chat named {name}.</p>
+{acts(act("done", "Mark chat as done", "quiet", f"/chats/{c['slug']}"), go("/chats", "Back to chats", "button quiet"))}<p class="dim">{RULE_90} The order stays.</p>""",
                 [CHATS, (c["name"], f"/chats/{c['slug']}"), ("Order saved", None)], "/orders")
 
 

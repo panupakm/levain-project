@@ -132,7 +132,7 @@ def history(con, cid):
     if not rows:
         return '<p class="dim">No orders yet.</p>'
     total = sum(sum(O.lines(con, o["id"]).values()) for o in rows if o["status"] == "confirmed")
-    body = "".join(f'<tr><td><a href="/orders/{o["id"]}">{O.d_text(o["delivery_date"])}</a>{status_tag(con, o)}<td>{e(O.loaves_text(O.lines(con, o["id"])))}'
+    body = "".join(f'<tr><td><a href="/orders/{o["id"]}">#{o["id"]}, {O.d_text(o["delivery_date"])}</a>{status_tag(con, o)}<td>{e(O.loaves_text(O.lines(con, o["id"])))}'
                    f'<td>{e(O.DELIVERY[o["delivery_type"]])}, from {e(O.CHANNELS[o["channel"]])}<td class="pay">{pay(con, o)}' for o in rows)
     return (f'<p class="dim">{len(rows)} {"order" if len(rows) == 1 else "orders"}, {total} loaves confirmed.</p>'
             f'<table class="orders"><thead><tr><th>Delivery date<th>Loaves<th>Delivery<th>To pay</thead><tbody>{body}</tbody></table>')
@@ -321,8 +321,9 @@ def order_page(app, con, args, form, err):
     c, cyc = get_customer(con, o["customer_id"]), R.cycle(con, o["bake_cycle_id"])
     stop = ("" if o["status"] == "cancelled" or not (app.edit or form) else '<h2>Cancel</h2><form method="post"><p class="dim">The order stays in the history. '
             'Its loaves leave the plan unless the plan is already locked.</p><p><button class="quiet" name="cancel" value="1">Cancel this order</button></p></form>')
-    return page("Order", f"""<h1>Order for {e(c["name"])}</h1>{status_tag(con, o).replace("<br>", "", 1)}
-<p class="dim">{e(about(con, c)) or "No phone number"}</p><p class="links"><a href="/customers/{c["id"]}">Customer and history</a></p>{saved_form(app, order_form(con, c, form, err, o), True, form)}{stop}""",
+    from .facebook_screens import order_messages
+    return page("Order", f"""<h1>Order #{o["id"]} for {e(c["name"])}</h1>{status_tag(con, o).replace("<br>", "", 1)}
+<p class="dim">{e(about(con, c)) or "No phone number"}</p><p class="links"><a href="/customers/{c["id"]}">Customer and history</a></p>{saved_form(app, order_form(con, c, form, err, o), True, form)}{stop}{order_messages(app, con, o)}""",
                 crumbs_for(cyc, "Orders", "orders", c["name"]))
 
 
@@ -342,7 +343,7 @@ def order_table(con, rows):
         phones = ", ".join(r["value"] for r in O.contacts(con, c["id"])["phone"])
         how = O.DELIVERY[o["delivery_type"]] + (f", {o['tracking']}" if o["tracking"] else "")
         note = f"<br><em>{e(o['notes'])}</em>" if o["notes"] else ""
-        body += (f'<tr><td><a href="/orders/{o["id"]}">{e(c["name"])}</a><br>{e(phones) or "<span class=tag>No phone number</span>"}{status_tag(con, o)}'
+        body += (f'<tr><td><a href="/orders/{o["id"]}">#{o["id"]} {e(c["name"])}</a><br>{e(phones) or "<span class=tag>No phone number</span>"}{status_tag(con, o)}'
                  f'<td>{e(O.loaves_text(O.lines(con, o["id"])))}<td>{O.d_text(o["delivery_date"])}<br><span class="dim">{e(how)}, from {e(O.CHANNELS[o["channel"]])}</span>'
                  f'<td class="text">{e(o["address"] or "")}{note}<td class="pay">{pay(con, o)}')
     return f'<table class="orders"><thead><tr><th>Customer<th>Loaves<th>Delivery<th>Where<th>To pay</thead><tbody>{body}</tbody></table>'

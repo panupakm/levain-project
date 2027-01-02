@@ -36,7 +36,7 @@ def sheet_row(con, cid, o):
     check = '<br><span class="tag">Changed after packing. Check the loaves and print new labels.</span>' if o["recheck"] and not o["packed_at"] else ""
     note = f'<br><em>{e(o["notes"])}</em>' if o["notes"] else ""
     cls = ' class="done"' if o["sent_at"] else ""
-    return (f'<tr id="o{o["id"]}" data-order="{o["id"]}"{cls}><td><a href="/orders/{o["id"]}">{e(c["name"])}</a><br>{e(main_phone(con, c)) or "No phone number"}{check}'
+    return (f'<tr id="o{o["id"]}" data-order="{o["id"]}"{cls}><td><a href="/orders/{o["id"]}">#{o["id"]} {e(c["name"])}</a><br>{e(main_phone(con, c)) or "No phone number"}{check}'
             f'<td>{"<br>".join(f"{q} {e(STYLE_NAME[s])}" for s, q in items.items())}<br><strong>{n} {"loaf" if n == 1 else "loaves"}</strong>'
             f'<td><strong>{e(O.DELIVERY[how])}</strong>, {O.d_text(o["delivery_date"])}<div class="text">{e(o["address"] or "")}</div>{note}{track}<div class="noprint prints">{links}</div>'
             f'<td class="pay">{pay(con, o)}'

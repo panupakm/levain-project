@@ -140,7 +140,7 @@ the next bake two weeks later, so the sale is simply lost.
 - **AC10.2** The inbox opens only after the text of a message from someone with no role on the Page or the Meta app has been read.
 - **AC10.3** The app checks at start, every 5 minutes while running, and on "Check now". It reads a chat's messages only when that chat has changed.
 - **AC10.4** An order from a chat uses the app's own order form and rules, with FB Messenger as the channel. Nothing is filled in from the message, including loaves, date and address. Pressing save twice saves one order.
-- **AC10.5** The app sends nothing to customers. It offers an English or Thai summary to copy. Thai ends in "ค่ะ", and waiting customers are told nothing about paying.
+- **AC10.5** The app sends a message to a customer only when a person presses Send (R11). It offers an English or Thai summary to copy. Thai ends in "ค่ะ", and waiting customers are told nothing about paying.
 - **AC10.6** Without internet, with a refused key, or when Facebook limits calls, the rest of the app keeps working and the screen says which it is.
 - **AC10.7** Message text, names shown on chats and the key are never in the book, its backups, logs or Git. The key is never sent back to a browser.
 - **AC10.8** Chats are readable on phones by default, with a switch to turn that off. On Railway there is no such switch: any device that can open the app can read the chats, and the app says so.
@@ -153,6 +153,72 @@ the next bake two weeks later, so the sale is simply lost.
 - **AC10.15** Connecting, changing the key, disconnecting, stopping setup and deleting messages work only on the computer running the app. On Railway only, a startup option that is off by default allows them from any device that can open the app through Tailscale. Requests from other websites are refused in both cases.
 
 ---
+
+### R11: Better ordering through Messenger (added 2027-01-02)
+
+The owner replies to customers from Levain, sees which messages belong to which order, and corrects a wrong match. Customers will choose from Meta's own built-in questions; Levain writes the answers to copy. The screens were approved for building and testing with made-up data. Not approved yet: turning the questions on in Meta (AC11.1, AC11.2; the guide stops at its first step until then), connecting the real Page, and sending from a phone or on Railway. Whether Meta accepts replies is unknown until the reply test.
+
+**Matching messages to an order**
+
+Rules only: no AI, and no message text leaves Levain.
+
+An order is **open** in a chat when it was saved from or linked to that chat, is not cancelled, and its delivery date is no more than 3 days ago.
+
+1. Saving an order from a chat links it to the messages not yet linked to an order, except those marked "Not about an order". If the form was opened with New order for chosen messages, it links only those.
+2. A later message is matched in this order:
+   - it replies to a message already linked to an open order: that order;
+   - it contains exactly one open order's number with the # sign, such as "#12": that order, even if it also looks like a new order. Numbers without #, or of orders not open in this chat, are ignored;
+   - the chat has exactly one open order, and the message does not look like a new order: that order;
+   - otherwise: **Which order?** Levain does not guess.
+3. A message sent by the shop goes with the message just before it, and moves with it. It never causes "Which order?". Automatic FAQ answers are not matched. Several unclear messages in a row get one question, not one each.
+4. A message **looks like an order** when it is the "Order sourdough" question, or has a loaf name and a number (English or Thai). Levain only shows a label; it creates nothing.
+5. **Correcting:** each group shows its order. "Move" offers the chat's orders, "New order" and "Not about an order". Tick boxes choose which of the group's messages move; all start ticked. His choice always wins and is never changed by a later check.
+
+**Three details the owner has not confirmed yet** (each is decided in one place in `bakery/matching.py`):
+
+1. **3 days:** an order stops collecting messages 3 days after its delivery date. The prototype shows only an order delivered 10 days ago.
+2. **Every other message:** with one open order, all messages go to it, even "Hello" or a question about something else, unless they look like a new order. The prototype shows only "Can you deliver after 5?".
+3. **Cancelled order:** its messages stay in the chat but lose their order heading. They are not moved to another order and do not ask "Which order?".
+
+**Made-up examples**
+
+| Chat state | Message | Result |
+| --- | --- | --- |
+| No order | "Order sourdough" | Looks like an order |
+| No order | "2 country please" | Looks like an order |
+| Open order #12 | "Can you deliver after 5?" | #12 |
+| Open order #12 | "I'd like 1 more cheese" | Which order? (add to #12, or new) |
+| Open orders #12 and #15 | "Is it ready?" | Which order? |
+| Open orders #12 and #15 | "#15 please leave at the gate" | #15 |
+| Only order delivered 10 days ago | "Hello" | No order |
+
+**In Messenger**
+- **AC11.1** A person starting a new chat with the Page sees three choices: order sourdough, next batch, loaf types. Each tap gets its answer with Levain switched off.
+- **AC11.2** Each choice and answer is short, in Thai and English. Thai answers end in "ค่ะ".
+- **AC11.3** Levain shows the three answers ready to copy. Next batch and loaf types use the book's current data. When the answer differs from the one he last marked as updated in Meta, Levain says so.
+- **AC11.4** A step-by-step guide in Levain shows how to set the questions up in Meta, and can be stopped and resumed. Levain does not change the Page itself.
+
+**Talking from Levain**
+- **AC11.5** He can write and send a text reply from a chat. Nothing is sent without a person pressing Send, including order summaries and quick answers.
+- **AC11.6** Three quick answers (how to order, next batch, loaf types) and the order summary can be put in the reply box and edited before sending.
+- **AC11.7** While a chat is open on screen, Levain checks that chat about every 30 seconds. It stops when the page is hidden or unused for 10 minutes, and obeys Facebook's slow-down. Otherwise it stays at 5 minutes.
+- **AC11.8** The chat shows how long he can still reply. After 24 hours from the customer's last message, Send is off and the screen offers Open Messenger.
+- **AC11.9** Pressing Send twice sends once. If the connection drops and the result is unknown, Levain says so, does not retry by itself, and checks the chat.
+- **AC11.10** A refused reply stays in the box, with the reason in plain words. Nothing is shown as sent until Facebook accepts it.
+- **AC11.11** Sending is a protected action, with AC10.15's Origin and Host checks. It works only on the computer running the app; the server refuses it from any other device, including over Wi-Fi. `--manage-from-any-device` never allows sending. Other devices get Copy reply and Open Messenger. This is the rule for this version. The PIN version then allows sending from an unlocked phone at the private address (`REQUIREMENTS-PIN-DRAFT.md`, P3). "The computer running the app" is still checked by IP address and Host, which a bot may pass, so his Page stays unconnected until the lock in that file is approved, built and tested. Once the lock is approved, "the computer running the app" here means a browser signed in through it (L2, L4); an IP address or Host is not enough.
+- **AC11.12** Text typed or sent is stored with the chat, outside the book and its backups, and is deleted with the chat (AC10.7, AC10.9 to AC10.13).
+
+**Matching**
+- **AC11.13** The rules and every example above give the result shown.
+- **AC11.14** One chat can have several orders. Each order shows its messages, and each message shows its order.
+- **AC11.15** When a message could belong to more than one open order, or looks like a new order while one is open, Levain asks "Which order?" and attaches nothing until he answers. With exactly one open order, other messages go to it.
+- **AC11.16** He can change a match, and later checks keep his change.
+- **AC11.17** Matching never creates, changes or cancels an order, and fills in nothing.
+- **AC11.18** Cancelling an order or changing the chat's customer leaves no message matched to that order, and none is moved to another order. The same holds after an older book is restored.
+- **AC11.20** Every order, old or new, shows its number on its page, in order lists and on "Order saved". The summary has the line "Order #12" / "ออเดอร์ #12" just above the loaves. An order keeps its number when it is changed or cancelled.
+
+**Both**
+- **AC11.19** Someone who has not seen it before can, without help, choose a question in Messenger, and in Levain reply and correct a match.
 
 ## 3. Data model deltas
 
@@ -291,4 +357,4 @@ Customer self-ordering · online payment · inventory · accounting or tax repor
 notifications · wholesale pricing · any address parsing from message text (killed at #66 on
 purpose — the failure class went with it).
 
-Changed 2027-01-01 by the owner: Facebook orders are now wanted, as R10 describes. Customer self-ordering, sending messages from the app, notifications, and reading addresses from message text are still not wanted.
+Changed 2027-01-01 by the owner: Facebook orders are now wanted, as R10 describes. Customer self-ordering, notifications, and reading addresses from message text are still not wanted.

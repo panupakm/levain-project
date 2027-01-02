@@ -8,6 +8,7 @@ KEY, PAGE = "TESTKEY" * 6, {"id": "900", "name": "Example Sourdough"}
 class Fake:
     def __init__(self):
         self.chats, self.calls, self.fail, self.me_fails, self.people, self.during = {}, [], None, False, True, None
+        self.sent, self.answer, self.arrives, self.refuse = [], None, True, ""  # answer: the trouble sending gives; arrives: it reached the chat all the same
 
     def say(self, chat, who, text, t, mid=None, me=False, **more):
         c = self.chats.setdefault(chat, {"who": who, "msgs": []})
@@ -23,6 +24,8 @@ class Fake:
             raise self.fail
         if key != KEY:
             raise F.Trouble("rejected")
+        if self.refuse and self.refuse in params.get("fields", ""):
+            raise F.Trouble("other", code=100)
         if path == "me":
             if self.me_fails:
                 raise F.Trouble("perm", code=100)
@@ -37,6 +40,17 @@ class Fake:
         limit = int(re.search(r"limit\((\d+)\)", params["fields"])[1])
         msgs = self.chats[path]["msgs"][::-1]
         return {"id": path, "messages": {"data": msgs[:limit], "paging": {"next": "x"} if len(msgs) > limit else {}}}, 0
+
+    def post(self, key, path, body):
+        assert key == KEY and path == PAGE["id"] + "/messages" and body["messaging_type"] == "RESPONSE"
+        self.sent.append((body["recipient"]["id"], body["message"]["text"]))
+        mid = f"sent-{len(self.sent)}"
+        if self.arrives and (not self.answer or self.answer.kind == "unknown"):
+            chat = body["recipient"]["id"][1:]
+            self.say(chat, self.chats[chat]["who"], body["message"]["text"], F.now(), mid, me=True)
+        if self.answer:
+            raise self.answer
+        return mid
 
     def lists(self):
         return sum(c.endswith("/conversations") for c in self.calls)

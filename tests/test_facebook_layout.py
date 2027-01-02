@@ -47,6 +47,7 @@ class FacebookLayout(test_facebook.Facebook):
                 self.assertEqual(small, [])
             if SHOTS:  # as tall as the page, so that the menu covers nothing
                 self.page.set_viewport_size({"width": w, "height": max(h, self.page.evaluate("document.documentElement.scrollHeight"))})
+                self.page.evaluate("scrollTo(0, 0)")
                 self.page.screenshot(path=f"{SHOTS}/{name}-{w}{'x2' if text == 2 else ''}.png", full_page=True)
         self.page.set_viewport_size({"width": 390, "height": 844})
         self.page.evaluate("document.documentElement.style.fontSize = ''")

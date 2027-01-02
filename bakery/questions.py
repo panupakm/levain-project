@@ -8,7 +8,7 @@ from .screens import e, flag, page
 # The owner approved the wording on 2027-01-02, but not putting the questions where customers see them.
 # Until he says yes, the guide stops after step 1 and nothing asks him to update Meta.
 MAY_GO_LIVE = False
-HOLD = ("Do not add these in Meta yet", "Every customer could see them as soon as they are on. Wait until you have decided that they may go live.")
+HOLD = ("Do not add these in Meta yet", "Once they are on, any customer could see them. For now, you can only check the answers here.")
 
 # Customer-facing wording, approved by the owner 2027-01-02. Change it only with his approval.
 NAMES = ("Order sourdough", "Next batch", "Loaf types")
@@ -118,7 +118,7 @@ def answers_page(app, con, args, form, err):
             about, start = "<p>You add them in Meta once. It has four steps, and you can stop and come back.</p>", f'<a class="button" href="{AT}/setup/{told(app)["step"]}">Set them up</a>'
         else:
             about, start = hold(), f'<a class="button quiet" href="{AT}/setup/1">Check the answers</a>'
-        return page("Questions in Messenger", f"""<h1>Questions in Messenger</h1><p>New customers can tap a question and get the answer at once, even when Levain is off.</p><ul>{items}</ul>
+        return page("Questions in Messenger", f"""<h1>Questions in Messenger</h1><p>{"New" if MAY_GO_LIVE else "Once they are in Meta, new"} customers can tap a question and get the answer at once, even when Levain is off.</p><ul>{items}</ul>
 {about}<p class="acts">{start}<a class="button quiet" href="{AT}/example">See an example</a></p>""", crumbs(), "/facebook")
     t, body = told(app), ""
     for i, name in enumerate(NAMES):
@@ -172,8 +172,10 @@ def guide_page(app, con, args, form, err):
     else:
         body = f"""<ol class="how"><li>Wait a few minutes. Meta can take that long.</li><li>Use a Facebook account that has never written to {shop}.</li><li>Open the Page, then <strong>Message</strong>.</li>
 <li>Tap each question and read the answer.</li></ol><p><a class="button quiet" href="{AT}/example">See what it should look like</a></p><p class="dim">Customers who have written before may not see the questions.</p>"""
+    if not MAY_GO_LIVE:
+        return page("Questions in Messenger", f'<h1>{STEPS[0]}</h1>{body}<p class="acts"><a class="button quiet" href="{AT}">Back</a></p>', crumbs(("Check the answers", None)), "/facebook")
     bar = "".join(f'<li class="{"here" if i + 1 == n else "past" if i < n else ""}"></li>' for i in range(4))
-    next_ = "" if not MAY_GO_LIVE else f'<button name="do" value="next">{"It works" if n == 4 else "Continue"}</button>'
+    next_ = f'<button name="do" value="next">{"It works" if n == 4 else "Continue"}</button>'
     back = f'<a class="button quiet" href="{AT}/setup/{n - 1}">Back</a>' if n > 1 else ""
     return page("Questions in Messenger", f"""<p class="dim">Step {n} of 4</p><ol class="prog" aria-hidden="true">{bar}</ol><h1>{STEPS[n - 1]}</h1>{body}
 <form method="post" id="guide"><p class="acts">{next_}{back}<button class="quiet" name="do" value="later">Finish later</button></p></form>""", crumbs(("Setup", None)), "/facebook")

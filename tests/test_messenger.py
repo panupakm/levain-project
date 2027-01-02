@@ -312,6 +312,56 @@ class Messenger(test_facebook.Facebook):
         self.assertEqual(self.send("  ", "blank")["state"], "long")
         self.assertEqual(len(self.face.sent), sent)
 
+    def look(self, **form):
+        return json.loads(self.raw("/facebook/live", {"chat": F.slug("c1"), "token": "t1", **form})[1])["reply"]
+
+    def test_a_refused_message_can_be_changed_and_sent(self):
+        self.connect()
+        self.face.answer = F.Trouble("other")
+        r = self.send("bad text")
+        self.assertIn("Change it and try again", r["note"])
+        self.assertNotIn('id="send"', r["acts"])
+        self.assertNotIn('id="send"', self.look(draft="bad text")["acts"])  # the same text stays refused
+        self.assertIn('id="send"', self.look(draft="better text")["acts"])
+        self.send("bad summary", "t2")
+        self.assertIn('id="send"', self.look(edited="better summary")["acts"])
+        self.send("bad text", "t3")
+        self.says("Hello?")
+        r = self.look()
+        self.assertEqual((r["state"], r["note"]), ("", ""))
+        self.assertIn('id="send"', r["acts"])
+        self.assertEqual(self.chat()["draft"], "bad text")
+        self.face.answer = None
+        self.assertEqual(self.send("better text", "t4")["state"], "ok")
+
+    def test_facebook_ends_the_24_hours_first(self):
+        self.connect()
+        self.face.answer = F.Trouble("late")
+        for r in (self.send(), self.look()):
+            self.assertEqual(r["mode"], "late")
+            self.assertIn("24-hour limit has passed", r["note"])
+            self.assertIn('id="copyreply"', r["acts"])
+            self.assertNotIn('id="send"', r["acts"])
+        self.says("Hello again")
+        self.assertIn('id="send"', self.look()["acts"])
+
+    def test_our_clock_ends_the_24_hours_first(self):
+        self.connect()
+        self.later(hours=25)
+        r = self.send()
+        self.assertIn("Not sent: Facebook's 24-hour limit has passed", r["note"])
+        self.assertIn('id="copyreply"', r["acts"])
+        self.assertEqual(self.face.sent, [])
+        self.says("Yes, after 5 is fine.", me=True)  # he pasted it in Messenger
+        self.assertEqual(self.look()["note"], "")
+
+    def test_a_new_key_ends_the_refusal_of_meta(self):
+        self.connect()
+        self.face.answer = F.Trouble("perm")
+        self.assertEqual(self.send()["state"], "meta")
+        self.fb.set(no_send=False)  # what connecting a new key does
+        self.assertIn('id="send"', self.look()["acts"])
+
     def test_unknown_then_found(self):
         self.connect()
         self.face.answer = F.Trouble("unknown")
@@ -489,6 +539,8 @@ class Messenger(test_facebook.Facebook):
             html = self.req(f"{A.AT}/setup/{n}")[1]
             self.assertIn("Check the answers", html)
             self.assertNotIn("Continue</button>", html)
+            self.assertNotIn("Step 1 of 4", html)
+            self.assertNotIn("Finish later", html)
             self.assertNotIn("Create automation", html)
         self.post(f"{A.AT}/setup/4", do="next")
         self.assertIsNone(self.fb.state["faq"])

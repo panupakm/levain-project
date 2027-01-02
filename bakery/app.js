@@ -570,7 +570,8 @@ function showReply(r) {
 }
 function saveDraft() {
   clearTimeout(drafting); drafting = null;
-  if (!reply.dataset.whole) drafted = live({draft: box.value}).catch(() => {});
+  const refused = reply.dataset.state === "other";  // changed text may be tried again, so Send comes back
+  if (!reply.dataset.whole || refused) drafted = live({[reply.dataset.whole ? "edited" : "draft"]: box.value}).then(got => { if (refused) showReply(got.reply); }).catch(() => {});
   return drafted;
 }
 async function sendReply() {
@@ -597,8 +598,14 @@ async function sendReply() {
   else {
     const note = document.createElement("div"), strong = document.createElement("strong");
     note.className = "flag"; note.setAttribute("role", "alert");
-    strong.textContent = refused || "We do not know if this was sent. Is the app still running?";
+    strong.textContent = refused || "We do not know if this was sent";
     note.append(strong);
+    if (!refused) {
+      const more = document.createElement("p");
+      more.textContent = "Levain is not answering. Check that it is running on the computer. Do not send this again until you have looked in Messenger.";
+      note.append(more);
+      b.textContent = "Checking…";
+    }
     document.getElementById("rnote").replaceChildren(note);
     document.getElementById("rnote").dataset.html = "?";
     document.getElementById("racts").dataset.html = "?";
@@ -624,7 +631,7 @@ function noteNews() {
   const name = document.createElement("i");
   name.textContent = n.dataset.name;
   if (theirs && theirs !== baseline.theirs.split(" ")[0]) putHtml("rwrote", `<div class="note"><p><strong>${name.innerHTML} wrote again at ${at}</strong></p><p>Read the new message before you send.</p></div>`);
-  else if (ours && ours !== baseline.ours.split(" ")[0]) putHtml("rwrote", `<div class="note"><p><strong>Someone answered in Messenger at ${when}</strong></p><p>Read that answer before you send.</p></div>`);
+  else if (ours && ours !== baseline.ours.split(" ")[0]) putHtml("rwrote", `<div class="note"><p><strong>Your shop replied in Messenger at ${when}</strong></p><p>Read that reply first.</p></div>`);
 }
 if (reply) {
   for (const id of ["rleft", "rnote", "racts", "rlabel"]) { const el = document.getElementById(id); if (el) el.dataset.html = el.innerHTML; }
